@@ -165,7 +165,10 @@ class XueqiuChannel(Channel):
     # ------------------------------------------------------------------ #
 
     def check(self, config=None):
+        from .xueqiu_hints import credential_state, doctor_warn_message
+
         self.active_backend = None
+        cred = credential_state(config)
         try:
             data = _get_json(
                 "https://stock.xueqiu.com/v5/stock/batch/quote.json?symbol=SH000001"
@@ -173,13 +176,30 @@ class XueqiuChannel(Channel):
             items = (data.get("data") or {}).get("items") or []
             if items:
                 self.active_backend = self.backends[0]
+                if cred["configured"] and not cred["has_xq_a_token"]:
+                    return "warn", doctor_warn_message("missing_token", cred)
+                if not cred["configured"]:
+                    return (
+                        "warn",
+                        doctor_warn_message("missing_cookie", cred)
+                        + "\n\n"
+                        "（公开行情探针已通过，但热股/热帖仍建议配置 Cookie。）",
+                    )
                 return "ok", "公开 API 可用（行情、搜索、热帖、热股）"
-            return "warn", "API 响应异常（返回数据为空）"
+            if not cred.get("configured"):
+                issue = "missing_cookie"
+            elif not cred.get("has_xq_a_token"):
+                issue = "missing_token"
+            else:
+                issue = "empty_response"
+            return "warn", doctor_warn_message(issue, cred)
         except Exception as e:
-            return "warn", (
-                f"Xueqiu API 连接失败：{e}。"
-                "请先登录雪球后运行：agent-reach configure --from-browser chrome"
-            )
+            issue = "api_error"
+            if not cred.get("configured"):
+                issue = "missing_cookie"
+            elif not cred.get("has_xq_a_token"):
+                issue = "missing_token"
+            return "warn", doctor_warn_message(issue, cred, detail=str(e))
 
     # ------------------------------------------------------------------ #
     # Data-fetching methods
