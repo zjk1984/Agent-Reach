@@ -256,16 +256,34 @@ def cmd_ops(args: argparse.Namespace) -> None:
         return
 
     if action == "ledger-reconcile":
-        if args.apply:
-            print("❌ ledger-reconcile is read-only; omit --apply", file=sys.stderr)
-            sys.exit(2)
-        from agent_reach.daily_run.ledger_reconcile import render_ledger_reconcile_markdown, run_ledger_reconcile
+        from agent_reach.daily_run.ledger_reconcile import (
+            apply_portfolio_ledger_align,
+            render_ledger_reconcile_markdown,
+            run_ledger_reconcile,
+        )
 
         as_of: Optional[date] = date.fromisoformat(args.as_of) if args.as_of else None
         ledger_path = Path(args.ledger).expanduser() if args.ledger else None
         portfolio_path = Path(args.portfolio).expanduser() if args.portfolio else None
         focus = [c.strip() for c in str(args.focus).split(",") if c.strip()]
         mark_dates = [date.fromisoformat(d.strip()) for d in str(args.mark_dates).split(",") if d.strip()]
+        if args.apply:
+            applied = apply_portfolio_ledger_align(
+                settings=settings,
+                portfolio_path=portfolio_path,
+                ledger_path=ledger_path,
+                as_of=as_of,
+            )
+            if args.json:
+                print(json.dumps(applied, ensure_ascii=False, indent=2))
+            else:
+                print(
+                    f"✅ portfolio 已按 seed + ledger 回放对齐 → {applied.get('portfolio_path')}\n"
+                    f"   备份: {applied.get('backup_path') or '—'}\n"
+                    f"   seed: {applied.get('seed_source')} · 应用流水 {applied.get('ledger_entries_applied')} 条"
+                )
+                print(render_ledger_reconcile_markdown(applied["reconcile"]))
+            sys.exit(0 if applied.get("ok") else 1)
         result = run_ledger_reconcile(
             as_of=as_of,
             settings=settings,

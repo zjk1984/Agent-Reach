@@ -167,8 +167,52 @@ def replay_holdings_from_ledger(
     return out
 
 
+def _ledger_reconcile_cfg(settings: Optional[dict[str, Any]]) -> dict[str, Any]:
+    return dict((settings or {}).get("ledger_reconcile") or {})
+
+
+def _parse_portfolio_seed_file(path: Path) -> tuple[list[dict[str, Any]], Optional[float]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    pf = data.get("portfolio") if isinstance(data.get("portfolio"), dict) else data
+    holdings = list(pf.get("holdings") or [])
+    cash = pf.get("cash")
+    cash_f = float(cash) if cash is not None else None
+    return holdings, cash_f
+
+
+def _filter_ledger_entries_for_reconcile(
+    entries: list[dict[str, Any]],
+    settings: Optional[dict[str, Any]] = None,
+) -> list[dict[str, Any]]:
+    """When set, only trades strictly after ``trades_effective_after`` apply on top of the seed book."""
+    after = str(_ledger_reconcile_cfg(settings).get("trades_effective_after") or "").strip()[:10]
+    if not after:
+        return entries
+    return [e for e in entries if str(e.get("at") or "")[:10] > after]
+
+
 def _load_seed_portfolio(settings: Optional[dict[str, Any]]) -> tuple[list[dict[str, Any]], str, Optional[float]]:
-    """Morning baseline holdings + cash for ledger cash reconcile."""
+    """Opening holdings + cash for ledger replay (seed book before incremental trades)."""
+    cfg = _ledger_reconcile_cfg(settings)
+    seed_path = cfg.get("seed_portfolio_path")
+    if seed_path:
+        p = Path(str(seed_path)).expanduser()
+        if p.is_file():
+            holdings, cash_f = _parse_portfolio_seed_file(p)
+            if holdings:
+                return holdings, str(p), cash_f
+
+    try:
+        from agent_reach.daily_run.workflows import _default_baseline_path
+
+        legacy = _default_baseline_path()
+        if legacy.is_file():
+            holdings, cash_f = _parse_portfolio_seed_file(legacy)
+            if holdings:
+                return holdings, f"{legacy}#portfolio", cash_f
+    except Exception:
+        pass
+
     try:
         from agent_reach.daily_run.workflows import load_morning_baseline
 
@@ -178,20 +222,9 @@ def _load_seed_portfolio(settings: Optional[dict[str, Any]]) -> tuple[list[dict[
         cash = pf.get("cash")
         cash_f = float(cash) if cash is not None else None
         if holdings:
-            return holdings, "last_morning.json", cash_f
+            return holdings, "morning_baseline_store", cash_f
     except Exception:
         pass
-
-    cfg = settings or {}
-    seed_path = cfg.get("ledger_reconcile", {}).get("seed_portfolio_path")
-    if seed_path:
-        p = Path(str(seed_path)).expanduser()
-        if p.is_file():
-            data = json.loads(p.read_text(encoding="utf-8"))
-            pf = data.get("portfolio") if isinstance(data.get("portfolio"), dict) else data
-            holdings = list(pf.get("holdings") or [])
-            cash = pf.get("cash")
-            return holdings, str(p), float(cash) if cash is not None else None
 
     return [], "none", None
 
@@ -354,7 +387,10 @@ def run_ledger_reconcile(
     portfolio = load_portfolio(path=pp) if pp.is_file() else {"holdings": []}
 
     seed_holdings, seed_source, seed_cash = _load_seed_portfolio(settings)
-    entries = load_ledger_entries(path=lp, end=day, settings=settings)
+    entries = _filter_ledger_entries_for_reconcile(
+        load_ledger_entries(path=lp, end=day, settings=settings),
+        settings=settings,
+    )
     opening = opening_costs_from_portfolio({"holdings": seed_holdings})
     ledger_holdings = replay_holdings_from_ledger(
         entries,
@@ -434,13 +470,94 @@ def run_ledger_reconcile(
     )
 
 
+def apply_portfolio_ledger_align(
+    *,
+    settings: Optional[dict[str, Any]] = None,
+    portfolio_path: Optional[Path] = None,
+    ledger_path: Optional[Path] = None,
+    as_of: Optional[date] = None,
+) -> dict[str, Any]:
+    """Rewrite portfolio holdings/cash to match seed book + filtered ledger FIFO replay."""
+    from agent_reach.daily_run.settings import load_settings
+
+    cfg = settings if settings is not None else load_settings()
+    day = as_of or today_shanghai()
+    lp = ledger_path or default_ledger_path()
+    pp = portfolio_path or default_portfolio_path()
+    pf = load_portfolio(path=pp) if pp.is_file() else {}
+
+    seed_holdings, seed_source, seed_cash = _load_seed_portfolio(cfg)
+    entries = _filter_ledger_entries_for_reconcile(
+        load_ledger_entries(path=lp, end=day, settings=cfg),
+        settings=cfg,
+    )
+    opening = opening_costs_from_portfolio({"holdings": seed_holdings})
+    ledger_holdings = replay_holdings_from_ledger(
+        entries,
+        seed_holdings=seed_holdings,
+        opening_costs=opening or None,
+    )
+    trade_flow = compute_trade_cash_flow(entries)
+
+    by_code: dict[str, dict[str, Any]] = {}
+    for h in pf.get("holdings") or []:
+        code = _normalize_code(str(h.get("code") or ""))
+        if code:
+            by_code[code] = dict(h)
+
+    new_holdings: list[dict[str, Any]] = []
+    for code in sorted(ledger_holdings):
+        rec = ledger_holdings[code]
+        shares = int(rec.get("shares") or 0)
+        if shares <= 0:
+            continue
+        avg_cost = rec.get("avg_cost")
+        old = by_code.get(code, {})
+        row = {k: v for k, v in old.items() if k not in ("shares", "cost", "price", "market_value")}
+        row["code"] = code
+        row["name"] = old.get("name") or code
+        row["shares"] = shares
+        if avg_cost is not None:
+            row["cost"] = avg_cost
+        new_holdings.append(row)
+
+    pf["holdings"] = new_holdings
+    if seed_cash is not None:
+        pf["cash"] = round(float(seed_cash) + trade_flow, 2)
+
+    backup: Optional[str] = None
+    if pp.is_file():
+        backup_path = pp.with_suffix(".json.bak-ledger-align")
+        backup_path.write_text(pp.read_text(encoding="utf-8"), encoding="utf-8")
+        backup = str(backup_path)
+    pp.parent.mkdir(parents=True, exist_ok=True)
+    pp.write_text(json.dumps(pf, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    result = run_ledger_reconcile(
+        as_of=day,
+        settings=cfg,
+        ledger_path=lp,
+        portfolio_path=pp,
+        dry_run=True,
+    )
+    return {
+        "ok": bool(result.ok),
+        "portfolio_path": str(pp),
+        "backup_path": backup,
+        "seed_source": seed_source,
+        "ledger_entries_applied": len(entries),
+        "trade_cash_flow": trade_flow,
+        "reconcile": result.to_dict(),
+    }
+
+
 def render_ledger_reconcile_markdown(result: LedgerReconcileResult | dict[str, Any]) -> str:
     data = result.to_dict() if isinstance(result, LedgerReconcileResult) else result
     lines = [
         "# Ledger ↔ Portfolio 对账（只读）",
         "",
         f"- **as_of:** {data.get('as_of')}",
-        f"- **mode:** {'dry-run' if data.get('dry_run') else 'apply（未实现写操作）'}",
+        f"- **mode:** {'dry-run' if data.get('dry_run') else 'apply'}",
         f"- **ledger:** `{data.get('ledger_path')}` ({data.get('ledger_entries')} 条)",
         f"- **portfolio:** `{data.get('portfolio_path')}`",
         f"- **seed:** {data.get('seed_source')} ({data.get('seed_holdings_count')} 持仓)",
