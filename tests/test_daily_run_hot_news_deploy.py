@@ -34,7 +34,8 @@ class TestMergeSettings:
         )
         out = merge_user_hot_news_settings(mode="native")
         data = json.loads(out.read_text(encoding="utf-8"))
-        assert data["hot_news"]["base_urls"][0] == LOCAL_BASE_URL
+        assert data["hot_news"]["base_urls"][0] == "https://60s.viki.moe"
+        assert LOCAL_BASE_URL in data["hot_news"]["base_urls"]
         assert data["hot_news"]["deploy"]["mode"] == "native"
         assert data["hot_news"]["deploy"]["host_port"] == 8787
 

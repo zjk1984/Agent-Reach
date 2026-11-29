@@ -34,7 +34,7 @@ agent-reach daily-run hot-news stop
 
 可选 Docker：`agent-reach daily-run hot-news install --mode docker`
 
-`daily-run-local-setup.sh` 已包含 60s native 部署。无 Node.js 时自动 fallback 到 `https://60s.viki.moe`。
+`daily-run-local-setup.sh` 已包含 60s native 部署（可选）。日常采集默认先试公网 `https://60s.viki.moe`，再 fallback 本地 8787。
 
 配置：`config/daily_run_settings.json` → `hot_news`（用户覆盖：`~/.agent-reach/daily_run_settings.json`）。Skill 参考：[daily_run_hot_news.md](../../references/daily_run_hot_news.md)。
 

@@ -32,6 +32,13 @@ MIN_NODE_MAJOR = 22
 MIN_NODE_MINOR = 6
 
 
+def default_hot_news_base_urls() -> list[str]:
+    """Public 60s first, optional local 8787 — matches hot_news_collector.DEFAULT_BASE_URLS."""
+    from agent_reach.daily_run.hot_news_collector import DEFAULT_BASE_URLS
+
+    return list(DEFAULT_BASE_URLS)
+
+
 def vendor_dir() -> Path:
     return Path.home() / ".agent-reach" / "vendor" / "60s-api"
 
@@ -173,7 +180,7 @@ def merge_user_hot_news_settings(
     mode: DeployMode = "native",
     path: Optional[Path] = None,
 ) -> Path:
-    """Ensure ~/.agent-reach/daily_run_settings.json prefers local 60s."""
+    """Ensure ~/.agent-reach/daily_run_settings.json has hot_news base_urls (public first)."""
     from agent_reach.daily_run.settings import _DEFAULT_PATH, _read_json, clear_settings_cache
 
     out = path or (Path.home() / ".agent-reach" / "daily_run_settings.json")
@@ -186,7 +193,7 @@ def merge_user_hot_news_settings(
 
     hot = dict(cfg.get("hot_news") or {})
     hot.setdefault("enabled", True)
-    preferred = base_urls or [LOCAL_BASE_URL, "https://60s.viki.moe"]
+    preferred = base_urls or default_hot_news_base_urls()
     hot["base_urls"] = preferred
     hot["deploy"] = {
         "mode": mode,
@@ -616,7 +623,7 @@ def _install_native(result: dict[str, Any], *, force: bool, wait_timeout: int) -
     result["native_pid"] = read_pid()
     result["deploy_mode"] = "native"
     if not ok:
-        base = resolve_local_base_url([LOCAL_BASE_URL, "https://60s.viki.moe"])
+        base = resolve_local_base_url(default_hot_news_base_urls())
         result["active_base_url"] = base
         result["ok"] = bool(base)
         result["message"] = f"native deploy failed: {msg}"
@@ -624,9 +631,10 @@ def _install_native(result: dict[str, Any], *, force: bool, wait_timeout: int) -
 
     healthy, health_msg = wait_healthy(timeout=wait_timeout)
     result["reachable"] = healthy
-    result["active_base_url"] = health_msg if healthy else resolve_local_base_url(
-        [LOCAL_BASE_URL, "https://60s.viki.moe"]
-    )
+    if healthy:
+        result["active_base_url"] = health_msg
+    else:
+        result["active_base_url"] = resolve_local_base_url(default_hot_news_base_urls())
     result["ok"] = healthy or bool(result["active_base_url"])
     result["message"] = health_msg if healthy else f"started but health check failed: {health_msg}"
     if result.get("reachable"):
@@ -636,7 +644,7 @@ def _install_native(result: dict[str, Any], *, force: bool, wait_timeout: int) -
 
 def _install_docker(result: dict[str, Any], *, force: bool, pull: bool, wait_timeout: int) -> dict[str, Any]:
     if not docker_path():
-        base = resolve_local_base_url([LOCAL_BASE_URL, "https://60s.viki.moe"])
+        base = resolve_local_base_url(default_hot_news_base_urls())
         result["active_base_url"] = base
         result["ok"] = bool(base)
         result["deploy_mode"] = "docker"
@@ -646,16 +654,14 @@ def _install_docker(result: dict[str, Any], *, force: bool, pull: bool, wait_tim
     result["running"] = container_running()
     result["deploy_mode"] = "docker"
     if not ok:
-        base = resolve_local_base_url([LOCAL_BASE_URL, "https://60s.viki.moe"])
+        base = resolve_local_base_url(default_hot_news_base_urls())
         result["active_base_url"] = base
         result["ok"] = bool(base)
         result["message"] = f"docker deploy failed: {msg}"
         return result
     healthy, health_msg = wait_healthy(timeout=wait_timeout)
     result["reachable"] = healthy
-    result["active_base_url"] = health_msg if healthy else resolve_local_base_url(
-        [LOCAL_BASE_URL, "https://60s.viki.moe"]
-    )
+    result["active_base_url"] = health_msg if healthy else resolve_local_base_url(default_hot_news_base_urls())
     result["ok"] = healthy or bool(result["active_base_url"])
     result["message"] = health_msg if healthy else f"deployed but health check failed: {health_msg}"
     if result.get("reachable"):
@@ -696,7 +702,7 @@ def install_60s_local(
     result["settings_path"] = str(settings_path)
 
     if mode == "skip":
-        base = resolve_local_base_url([LOCAL_BASE_URL, "https://60s.viki.moe"])
+        base = resolve_local_base_url(default_hot_news_base_urls())
         result["reachable"] = base == LOCAL_BASE_URL
         result["active_base_url"] = base
         result["ok"] = bool(base)
@@ -739,7 +745,7 @@ def install_60s_local(
     if docker_result.get("ok"):
         return _finalize_install_result(docker_result, install_reboot_cron=install_reboot_cron)
 
-    base = resolve_local_base_url([LOCAL_BASE_URL, "https://60s.viki.moe"])
+    base = resolve_local_base_url(default_hot_news_base_urls())
     docker_result["active_base_url"] = base
     docker_result["ok"] = bool(base)
     docker_result["message"] = (
@@ -772,7 +778,7 @@ def status_60s() -> dict[str, Any]:
     cfg = load_settings()
     hot = cfg.get("hot_news") or {}
     deploy = hot.get("deploy") or {}
-    base_urls = list(hot.get("base_urls") or [LOCAL_BASE_URL, "https://60s.viki.moe"])
+    base_urls = list(hot.get("base_urls") or default_hot_news_base_urls())
     active = resolve_local_base_url(base_urls)
     local_ok = resolve_local_base_url([LOCAL_BASE_URL]) == LOCAL_BASE_URL
 

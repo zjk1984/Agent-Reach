@@ -71,13 +71,13 @@ python3 -m agent_reach.cli daily-run hot-news stop --remove
 ```json
 "hot_news": {
   "enabled": true,
-  "base_urls": ["http://127.0.0.1:8787", "https://60s.viki.moe"],
+  "base_urls": ["https://60s.viki.moe", "http://127.0.0.1:8787"],
   "platforms": ["60s", "weibo", "zhihu", "it-news"],
   "deploy": { "mode": "native" }
 }
 ```
 
-- 优先本地 `127.0.0.1:8787`；不可达时自动 fallback 到公共实例
+- 默认优先公网 `https://60s.viki.moe`；不可达时再试本地 `127.0.0.1:8787`（可选自建）
 - 缓存目录：`~/.agent-reach/daily_run/cache/hot_news_*.json`
 
 ## 验证
