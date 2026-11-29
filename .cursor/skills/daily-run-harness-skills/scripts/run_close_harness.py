@@ -26,12 +26,27 @@ if str(_REPO) not in sys.path:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Close harness skills runner")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--subset",
+        choices=("auto", "full", "subset"),
+        default="auto",
+        help="close harness step plan (auto=settings; full/subset override harness.close_subset.force)",
+    )
     args = parser.parse_args()
 
     from agent_reach.daily_run.close_harness_skills import run_close_harness_refinements
+    from agent_reach.daily_run.close_harness_subset import resolve_close_harness_step_plan
     from agent_reach.daily_run.settings import effective_settings, load_settings
 
     cfg = effective_settings(load_settings())
+    if args.subset != "auto":
+        harness = dict(cfg.get("harness") or {})
+        close_subset = dict(harness.get("close_subset") or {})
+        close_subset["enabled"] = True
+        close_subset["force"] = args.subset
+        harness["close_subset"] = close_subset
+        cfg = {**cfg, "harness": harness}
+    step_plan = resolve_close_harness_step_plan(cfg)
     verify = {
         "name": "MARKET",
         "summary": "manual harness skill run",
@@ -39,7 +54,7 @@ def main() -> int:
         "recommendations": [],
         "mss_within_prediction": True,
     }
-    report = run_close_harness_refinements(verify=verify, settings=cfg)
+    report = run_close_harness_refinements(verify=verify, settings=cfg, step_plan=step_plan)
     payload = report.to_dict()
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))

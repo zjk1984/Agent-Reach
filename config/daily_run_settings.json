@@ -1625,6 +1625,20 @@
     "briefing_limit": 3,
     "inject_in_experience_card": true,
     "close_plans_on_morning": true,
+    "close_subset": {
+      "enabled": false,
+      "auto_weekday": true,
+      "saturday_full": true,
+      "skip_close_layer_b": true,
+      "weekday_steps": [
+        "verify",
+        "data_audit",
+        "pnl_overview",
+        "pnl_target",
+        "watchlist_adjust",
+        "close_layer_a"
+      ]
+    },
     "push_summary_on_close": true,
     "push_summary_on_weekly": true,
     "push_summary_on_forecast": true,
