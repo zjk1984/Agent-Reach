@@ -59,9 +59,20 @@ def apply_rejected_strategies_harness_refinement(
     blocked: Optional[list[str]] = None,
     source: str = "weekly",
     settings: Optional[dict[str, Any]] = None,
+    snapshot: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     if not _rejected_harness_enabled(settings):
         return {"skipped": True, "reason": "rejected harness disabled", "job": "rejected_strategies"}
+    if source not in ("weekly", "weekly_auto", "weekly_refresh"):
+        from agent_reach.daily_run.whatif_weekly_gate import resolve_whatif_weekly_gate
+
+        gate = resolve_whatif_weekly_gate(settings or {}, workflow="close", snapshot=snapshot)
+        if gate.skip_close_rejected_harness:
+            return {
+                "skipped": True,
+                "reason": gate.to_dict().get("manifest_note") or gate.reason,
+                "job": "rejected_strategies",
+            }
     evidence = rejected_to_harness_evidence(
         title=title,
         reason=reason,

@@ -1472,6 +1472,12 @@
   },
 
   "rejected_strategies": {
+    "whatif_weekly_only": {
+      "enabled": false,
+      "auto_weekday": true,
+      "saturday_full": true,
+      "skip_close_rejected_harness": true
+    },
     "harness_evolve": true,
     "weekly_refresh": true,
     "active_week_only": true,

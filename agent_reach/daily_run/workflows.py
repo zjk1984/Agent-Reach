@@ -1130,6 +1130,7 @@ def run_close(
     portfolio_md = ""
     portfolio_summary_obj = None
     pnl_target_cycle: dict[str, Any] | None = None
+    whatif_weekly_gate_meta: dict[str, Any] | None = None
     if portfolio_summary:
         from agent_reach.daily_run.close_portfolio_summary import (
             build_close_portfolio_summary,
@@ -1145,44 +1146,27 @@ def run_close(
             settings=cfg,
         )
         from agent_reach.daily_run.pnl_target import run_pnl_target_close_cycle
-        from agent_reach.daily_run.sell_rules_whatif import (
-            build_buy_rules_whatif,
-            build_intraday_friction_whatif,
-            build_intraday_sell_whatif,
-            build_sell_rules_whatif,
-        )
+        from agent_reach.daily_run.whatif_weekly_gate import maybe_build_close_whatif_bundle
 
         pnl_target_cycle = run_pnl_target_close_cycle(
             portfolio_summary_obj.to_dict(),
             settings=cfg,
         )
-        sell_rules_whatif = build_sell_rules_whatif(
-            summary=portfolio_summary_obj.to_dict(),
-            baseline=baseline,
-            current=enriched,
+        (
+            sell_rules_whatif,
+            buy_rules_whatif,
+            intraday_friction_whatif,
+            intraday_sell_whatif,
+            whatif_weekly_gate,
+        ) = maybe_build_close_whatif_bundle(
             settings=cfg,
-        ).to_dict()
-        buy_rules_whatif = build_buy_rules_whatif(
-            summary=portfolio_summary_obj.to_dict(),
-            baseline=baseline,
-            current=enriched,
-            intraday_trades=intraday_trades,
-            settings=cfg,
-        ).to_dict()
-        intraday_friction_whatif = build_intraday_friction_whatif(
+            snapshot=enriched,
             summary=portfolio_summary_obj.to_dict(),
             baseline=baseline,
             current=enriched,
             intraday_trades=intraday_trades,
-            settings=cfg,
-        ).to_dict()
-        intraday_sell_whatif = build_intraday_sell_whatif(
-            summary=portfolio_summary_obj.to_dict(),
-            baseline=baseline,
-            current=enriched,
-            intraday_trades=intraday_trades,
-            settings=cfg,
-        ).to_dict()
+        )
+        whatif_weekly_gate_meta = whatif_weekly_gate.to_dict()
         portfolio_summary_obj.sell_rules_whatif = sell_rules_whatif
         portfolio_summary_obj.buy_rules_whatif = buy_rules_whatif
         portfolio_summary_obj.intraday_friction_whatif = intraday_friction_whatif
@@ -1241,6 +1225,7 @@ def run_close(
             snapshot=enriched,
             market_review=market_review_obj,
             settings=cfg,
+            whatif_weekly_gate=whatif_weekly_gate_meta,
         )
         enriched["harness_skills"] = harness_skills_report.to_dict()
     except Exception as exc:
@@ -1526,6 +1511,8 @@ def run_close(
         },
         "harness_followup_steps": followup_steps,
     }
+    if whatif_weekly_gate_meta:
+        result["whatif_weekly_gate"] = whatif_weekly_gate_meta
     if harness_errors:
         result["harness_errors"] = harness_errors
     try:
