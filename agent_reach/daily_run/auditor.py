@@ -112,6 +112,30 @@ def run_data_audit(
         if fb:
             warnings.append(f"行情使用非主源 fallback：{fb}")
 
+    from agent_reach.daily_run.quote_coverage import (
+        portfolio_technicals_coverage_for_snapshot,
+    )
+
+    tech_cov = portfolio_technicals_coverage_for_snapshot(snapshot, settings=settings)
+    min_tech_cov = float(audit_cfg.get("min_technicals_coverage_pct", 0.5))
+    tech_pct = tech_cov.get("coverage_pct")
+    tech_mode = str(audit_cfg.get("technicals_coverage_mode", "warn")).strip().lower()
+    if tech_cov.get("symbol_count") and tech_pct is not None:
+        if float(tech_pct) / 100.0 < min_tech_cov:
+            scope = "组合"
+            tech_msg = f"{scope}技术面覆盖率 {tech_pct}% 低于阈值 {min_tech_cov:.0%}"
+            if tech_mode == "block":
+                issues.append(tech_msg)
+            else:
+                warnings.append(tech_msg)
+        tech_meta = dict(snapshot.get("technicals_fetch") or {})
+        akshare_failed = list(tech_meta.get("akshare_failed_codes") or [])
+        if akshare_failed:
+            sample = ", ".join(akshare_failed[:5])
+            if len(akshare_failed) > 5:
+                sample += f" 等{len(akshare_failed)}只"
+            warnings.append(f"akshare 日K技术失败（已 D4 隔离，不影响 D1 行情覆盖）：{sample}")
+
     ref_price = snapshot.get("reference_price")
     live_price = snapshot.get("price")
     if ref_price is not None and live_price is not None:
