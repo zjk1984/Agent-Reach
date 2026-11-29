@@ -708,9 +708,15 @@ def _run_close_harness_layer_ab(
     harness_skills_report: Any = None,
     experience_harness: Optional[dict[str, Any]] = None,
     skip_layer_b: bool = False,
+    step_plan: Any = None,
 ) -> dict[str, Any]:
     from agent_reach.daily_run.close_harness_skills import run_close_layer_a_refinement
+    from agent_reach.daily_run.close_harness_subset import resolve_close_harness_step_plan, skipped_close_subset_step
     from agent_reach.daily_run.harness import refine_after_job_llm
+
+    plan = step_plan or resolve_close_harness_step_plan(settings, snapshot=enriched)
+    if not skip_layer_b and plan.skip_close_layer_b:
+        skip_layer_b = True
 
     curve_payload = curve.to_dict() if curve is not None and hasattr(curve, "to_dict") else curve
     close_evidence = {
@@ -721,9 +727,14 @@ def _run_close_harness_layer_ab(
         "name": enriched.get("name"),
         "portfolio_summary": portfolio_summary_obj.to_dict() if portfolio_summary_obj else None,
     }
-    layer_a = run_close_layer_a_refinement(close_evidence, settings=settings)
+    layer_a = run_close_layer_a_refinement(close_evidence, settings=settings, step_plan=plan)
     if skip_layer_b:
-        layer_b: dict[str, Any] = {"skipped": True, "reason": "deferred"}
+        if plan.mode == "subset" and not plan.step_enabled("close_layer_b"):
+            layer_b = skipped_close_subset_step("close_layer_b", plan=plan)
+        else:
+            layer_b = {"skipped": True, "reason": "deferred"}
+    elif not plan.step_enabled("close_layer_b"):
+        layer_b = skipped_close_subset_step("close_layer_b", plan=plan)
     else:
         layer_b = refine_after_job_llm("close", evidence=close_evidence, settings=settings)
     harness_result = {"layer_a": layer_a, "layer_b": layer_b}
@@ -1227,8 +1238,14 @@ def run_close(
 
     audit = run_data_audit(enriched, cfg)
     harness_skills_report = None
+    close_step_plan = None
     try:
         from agent_reach.daily_run.close_harness_skills import run_close_harness_refinements
+        from agent_reach.daily_run.close_harness_subset import resolve_close_harness_step_plan
+
+        close_step_plan = resolve_close_harness_step_plan(cfg, snapshot=enriched)
+        if not skip_harness_layer_b and close_step_plan.skip_close_layer_b:
+            skip_harness_layer_b = True
 
         harness_skills_report = run_close_harness_refinements(
             verify=verify_dict,
@@ -1241,6 +1258,7 @@ def run_close(
             snapshot=enriched,
             market_review=market_review_obj,
             settings=cfg,
+            step_plan=close_step_plan,
         )
         enriched["harness_skills"] = harness_skills_report.to_dict()
     except Exception as exc:
@@ -1298,6 +1316,7 @@ def run_close(
             harness_skills_report=harness_skills_report,
             experience_harness=experience_harness,
             skip_layer_b=skip_harness_layer_b,
+            step_plan=close_step_plan,
         )
         if not skip_harness_layer_b:
             if push_harness_summary:
