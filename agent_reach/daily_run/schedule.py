@@ -442,6 +442,21 @@ def _attach_manifest_harness_summary(payload: dict[str, Any]) -> None:
     payload["harness_summary"] = build_manifest_harness_summary(payload)
 
 
+def _attach_morning_quote_fetch_manifest_fields(payload: dict[str, Any]) -> None:
+    """Copy ``result.snapshot.quote_fetch`` to payload root for ops / catchup visibility."""
+    if str(payload.get("job") or "") != "morning":
+        return
+    inner = payload.get("result")
+    if not isinstance(inner, dict):
+        return
+    snap = inner.get("snapshot")
+    if not isinstance(snap, dict):
+        return
+    qf = snap.get("quote_fetch")
+    if isinstance(qf, dict) and qf:
+        payload["quote_fetch"] = dict(qf)
+
+
 def _append_harness_error(target: dict[str, Any], context: str, exc: BaseException) -> None:
     msg = f"{context}: {exc}"
     target.setdefault("harness_errors", []).append(msg)
@@ -659,6 +674,8 @@ def _run_scheduled_inner(
     )
 
     attach_watchlist_adjust_to_manifest_payload(result)
+    if job == "morning":
+        _attach_morning_quote_fetch_manifest_fields(result)
     manifest_path = save_run_manifest(job, result, feishu=feishu, duration_ms=duration_ms)
     clear_watchlist_adjust_manifest_pending()
     result["manifest_path"] = str(manifest_path)

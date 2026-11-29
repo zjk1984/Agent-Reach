@@ -646,7 +646,10 @@
 
   "quote_fetch": {
     "sources": ["eastmoney", "xueqiu", "akshare"],
-    "max_retries": 2
+    "max_retries": 2,
+    "d1_empty_retry": true,
+    "d1_retry_max_attempts": 3,
+    "d1_retry_delays": [15, 20, 30]
   },
 
   "feishu": {
