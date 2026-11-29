@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import MagicMock, patch
+from zoneinfo import ZoneInfo
 
 from agent_reach.daily_run import job_health as jh
 
@@ -99,6 +100,81 @@ def test_assess_job_health_ignores_stale_streak_when_last_success_fresh():
     ):
         ok, detail = jh.assess_job_health_entry("morning", settings=settings, jobs=jobs)
     assert ok, detail
+
+
+def test_record_job_outcome_success_clears_morning_streak(tmp_path, monkeypatch):
+    path = tmp_path / "job_health.json"
+    path.write_text(
+        '{"jobs": {"morning": {"consecutive_failures": 2, "last_error": "audit", '
+        '"last_success_at": "2026-10-17T00:18:21+00:00"}}}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(jh, "health_path", lambda: path)
+    session = date(2026, 10, 19)
+    with patch.object(jh, "today_shanghai", return_value=session), patch.object(
+        jh,
+        "_shanghai_now",
+        return_value=datetime(2026, 10, 29, 7, 0, tzinfo=ZoneInfo("Asia/Shanghai")),
+    ):
+        streak = jh.record_job_outcome("morning", success=True)
+    assert streak == 0
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["jobs"]["morning"]["consecutive_failures"] == 0
+    assert data["jobs"]["morning"]["last_error"] is None
+    assert jh.shanghai_date_of_iso(data["jobs"]["morning"]["last_success_at"]) == session
+
+
+def test_morning_precheck_before_0830_expects_prev_session_only():
+    settings = {"trade_calendar": {"enabled": False}}
+    today = date(2026, 10, 20)
+    prev = date(2026, 10, 19)
+    jobs = {
+        "morning": {
+            "consecutive_failures": 0,
+            "last_success_at": "2026-10-19T00:30:00+00:00",
+        },
+    }
+    early = datetime(2026, 10, 20, 6, 50, tzinfo=ZoneInfo("Asia/Shanghai"))
+    with patch.object(jh, "today_shanghai", return_value=today), patch.object(
+        jh, "trading_day_before", return_value=prev
+    ), patch.object(
+        jh, "is_trading_day", return_value=(True, "ok")
+    ), patch.object(jh, "_shanghai_now", return_value=early):
+        ok, detail = jh.assess_job_health_entry("morning", settings=settings, jobs=jobs)
+    assert ok, detail
+
+
+def test_close_precheck_before_close_session_expects_prev_only():
+    settings = {"trade_calendar": {"enabled": False}}
+    today = date(2026, 10, 20)
+    prev = date(2026, 10, 19)
+    jobs = {
+        "close": {
+            "consecutive_failures": 0,
+            "last_success_at": "2026-10-19T10:30:00+00:00",
+        },
+    }
+    morning_open = datetime(2026, 10, 20, 9, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    with patch.object(jh, "today_shanghai", return_value=today), patch.object(
+        jh, "trading_day_before", return_value=prev
+    ), patch.object(
+        jh, "is_trading_day", return_value=(True, "ok")
+    ), patch.object(jh, "_shanghai_now", return_value=morning_open):
+        ok, detail = jh.assess_job_health_entry("close", settings=settings, jobs=jobs)
+    assert ok, detail
+    jobs2 = {
+        "close": {
+            "consecutive_failures": 0,
+            "last_success_at": "2026-10-16T10:30:00+00:00",
+        },
+    }
+    with patch.object(jh, "today_shanghai", return_value=today), patch.object(
+        jh, "trading_day_before", return_value=prev
+    ), patch.object(
+        jh, "is_trading_day", return_value=(True, "ok")
+    ), patch.object(jh, "_shanghai_now", return_value=morning_open):
+        ok2, _ = jh.assess_job_health_entry("close", settings=settings, jobs=jobs2)
+    assert not ok2
 
 
 def test_reconcile_stale_job_health_persists(tmp_path, monkeypatch):
