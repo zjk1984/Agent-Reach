@@ -98,6 +98,13 @@ def run_data_audit(
         if cov < min_cov:
             scope = "组合" if portfolio_cov and portfolio_cov.get("symbol_count") else "快照"
             msg = f"{scope}行情覆盖率 {coverage_pct}% 低于阈值 {min_cov:.0%}"
+            missing = list((portfolio_cov or {}).get("missing_codes") or quote_meta.get("portfolio_missing_codes") or [])
+            if missing:
+                from agent_reach.daily_run.quote_coverage import _format_missing_codes_sample
+
+                sample = _format_missing_codes_sample(missing, limit=3)
+                if sample:
+                    msg += f"；缺 {sample}"
             mode = audit_cfg.get("quote_coverage_mode", "block")
             if mode == "block":
                 issues.append(msg)

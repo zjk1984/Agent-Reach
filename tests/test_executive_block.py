@@ -19,6 +19,35 @@ def test_executive_block_enabled_default_on():
     assert not executive_block_enabled({"report": {"card_tier": {"executive_enabled": False}}})
 
 
+def test_executive_block_surfaces_portfolio_quote_coverage_anomaly():
+    ctx = build_executive_context(
+        "close",
+        portfolio_summary={
+            "daily_pnl": 0,
+            "portfolio_quote_coverage": {
+                "symbol_count": 4,
+                "quoted_count": 2,
+                "coverage_pct": 50.0,
+                "below_threshold": True,
+                "threshold_pct": 80.0,
+                "missing_codes": ["603986", "002273"],
+            },
+        },
+        primary_report={"code": "688008", "mss_current": 50, "verdict_current": "观察"},
+    )
+    md = format_executive_block(
+        report_type="verify",
+        settings=load_settings(),
+        context=ctx,
+        split=False,
+        section_count=1,
+    )
+    assert "**异常:**" in md
+    assert "组合行情覆盖" in md
+    assert "603986" in md
+    assert "低于阈值" in md
+
+
 def test_format_executive_block_close_shape():
     ctx = build_executive_context(
         "close",

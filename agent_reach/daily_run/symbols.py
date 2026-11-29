@@ -377,12 +377,20 @@ def build_enriched_symbols(
 def portfolio_from_snapshot(enriched: dict[str, Any]) -> dict[str, Any]:
     """Rebuild portfolio dict from enriched snapshot (avoids extra disk read)."""
     block = enriched.get("portfolio") or {}
+    watchlist: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for w in (enriched.get("watchlist") or []) + (block.get("watchlist") or []):
+        code = _normalize_code(str(w.get("code", "")))
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        watchlist.append(dict(w))
     return {
         "total": block.get("total"),
         "cash": block.get("cash"),
         "cash_ratio": block.get("cash_ratio"),
         "holdings": [dict(h) for h in (block.get("holdings") or [])],
-        "watchlist": [dict(w) for w in (enriched.get("watchlist") or [])],
+        "watchlist": watchlist,
     }
 
 
