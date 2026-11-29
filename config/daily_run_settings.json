@@ -1225,6 +1225,10 @@
       "strong_verdict_boost": 1.5,
       "consecutive_strong_boost": 0.5
     },
+    "sector_diversification": {
+      "enabled": true,
+      "max_per_sector": 2
+    },
     "potential_score": {
       "enabled": true,
       "weight_mainline": 25,

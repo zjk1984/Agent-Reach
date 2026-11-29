@@ -745,3 +745,62 @@ class TestCloseWeakRotation:
         assert "600002" in codes
         assert "600001" not in codes
         assert "600005" in codes
+
+
+class TestSectorDiversificationCap:
+    def test_add_candidates_respects_max_per_sector(self, portfolio, snapshot, settings):
+        settings["watchlist"]["min_size"] = 0
+        settings["watchlist"]["max_size"] = 10
+        settings["watchlist"]["hot_topic_adjust_enabled"] = False
+        settings["watchlist"]["sector_diversification"] = {"enabled": True, "max_per_sector": 2}
+        settings["watchlist"]["candidates"] = [
+            {"code": "688981", "name": "中芯国际", "keywords": ["半导体"]},
+            {"code": "688012", "name": "中微公司", "keywords": ["半导体"]},
+            {"code": "600584", "name": "长电科技", "keywords": ["半导体"]},
+            {"code": "000725", "name": "京东方A", "keywords": ["面板"]},
+        ]
+        settings["watchlist"]["sector_pools"] = {
+            "半导体": [
+                {"code": "688981", "name": "中芯国际"},
+                {"code": "688012", "name": "中微公司"},
+                {"code": "600584", "name": "长电科技"},
+            ],
+            "面板": [{"code": "000725", "name": "京东方A"}],
+        }
+        portfolio["watchlist"] = []
+        snapshot["watchlist"] = []
+        for code, name in [
+            ("688981", "中芯国际"),
+            ("688012", "中微公司"),
+            ("600584", "长电科技"),
+            ("000725", "京东方A"),
+        ]:
+            snapshot.setdefault("watchlist", []).append(
+                {"code": code, "name": name, "price": 10.0, "sector": "半导体" if code != "000725" else "面板"}
+            )
+        result = adjust_watchlist(portfolio, snapshot, settings, "morning")
+        semi = [
+            w
+            for w in result.portfolio["watchlist"]
+            if str(w.get("sector") or "").startswith("半导体") or w["code"] in {"688981", "688012", "600584"}
+        ]
+        assert len(semi) <= 2
+        assert any(w["code"] == "000725" for w in result.portfolio["watchlist"])
+
+    def test_enforce_trims_third_same_sector(self, portfolio, snapshot, settings):
+        settings["watchlist"]["min_size"] = 0
+        settings["watchlist"]["auto_adjust_enabled"] = True
+        settings["watchlist"]["sector_diversification"] = {"enabled": True, "max_per_sector": 2}
+        portfolio["watchlist"] = [
+            {"code": "688981", "name": "中芯国际", "sector": "半导体", "potential_score": 60},
+            {"code": "688012", "name": "中微公司", "sector": "半导体", "potential_score": 70},
+            {"code": "600584", "name": "长电科技", "sector": "半导体", "potential_score": 50},
+        ]
+        snapshot["watchlist"] = [
+            {"code": c["code"], "name": c["name"], "price": 10.0, "sector": "半导体"}
+            for c in portfolio["watchlist"]
+        ]
+        result = adjust_watchlist(portfolio, snapshot, settings, "close")
+        codes = {w["code"] for w in result.portfolio["watchlist"]}
+        assert "600584" not in codes
+        assert len(codes) == 2

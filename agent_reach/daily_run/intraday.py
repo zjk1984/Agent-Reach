@@ -1398,19 +1398,27 @@ def render_intraday_scan_markdown(
     watchlist_md = render_watchlist_drawdown_markdown(pf, settings=settings)
     if watchlist_md:
         lines.extend(["", watchlist_md])
-    from agent_reach.daily_run.watchlist_potential_score import render_watchlist_potential_markdown
+    from agent_reach.daily_run.snapshot_builder import _normalize_code
+    from agent_reach.daily_run.watchlist_potential_score import (
+        render_intraday_watchlist_potential_one_line,
+    )
     from agent_reach.daily_run.symbols import build_enriched_symbols
 
     quote_map = build_enriched_symbols(enriched or scan or {}, settings)
-    potential_md = render_watchlist_potential_markdown(
+    base_mss = float(scan.get("mss_final") or 50.0) if isinstance(scan, dict) else 50.0
+    focus_code = _normalize_code(
+        str(report.get("code") or (scan.get("code") if isinstance(scan, dict) else "") or "")
+    )
+    potential_line = render_intraday_watchlist_potential_one_line(
         pf,
         quote_map,
         snapshot=scan if isinstance(scan, dict) else None,
         settings=settings,
-        base_mss=float(scan.get("mss_final") or 50.0) if isinstance(scan, dict) else 50.0,
+        base_mss=base_mss,
+        focus_code=focus_code or None,
     )
-    if potential_md:
-        lines.extend(["", potential_md])
+    if potential_line:
+        lines.append(potential_line)
     from agent_reach.daily_run.xueqiu_hot_display import render_intraday_xueqiu_alert_markdown
 
     alert_md = render_intraday_xueqiu_alert_markdown(macro_signals)
