@@ -1262,12 +1262,11 @@ def build_close_portfolio_summary(
 
     quote_cov = portfolio_quote_coverage(close_pf, enriched, settings=settings)
     summary.portfolio_quote_coverage = quote_cov
-    if quote_cov.get("below_threshold") and quote_cov.get("symbol_count"):
-        summary.notes.append(
-            f"组合行情覆盖 {quote_cov['quoted_count']}/{quote_cov['symbol_count']} "
-            f"({float(quote_cov['coverage_pct']):.1f}%) 低于阈值 "
-            f"{float(quote_cov['threshold_pct']):.0f}%"
-        )
+    from agent_reach.daily_run.quote_coverage import format_portfolio_quote_coverage_note
+
+    cov_note = format_portfolio_quote_coverage_note(quote_cov)
+    if cov_note:
+        summary.notes.append(cov_note)
     if close_cfg.get("ledger_pnl_dual_read", True) is not False:
         from agent_reach.daily_run.harness_finance import (
             analyze_ledger_portfolio_pnl_dual_read,

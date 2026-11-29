@@ -6,8 +6,11 @@ from __future__ import annotations
 from agent_reach.daily_run.close_cards import CloseCardContext, render_close_summary_markdown
 from agent_reach.daily_run.quote_coverage import (
     enrich_quote_fetch_meta,
+    format_portfolio_quote_coverage_warning,
     portfolio_quote_coverage,
+    portfolio_quote_coverage_for_snapshot,
 )
+from agent_reach.daily_run.symbols import portfolio_from_snapshot
 from agent_reach.daily_run.quote_fetch import QuoteFetchResult
 import pytest
 
@@ -112,6 +115,50 @@ def test_close_summary_shows_portfolio_quote_warning():
     assert "行情覆盖" in md
     assert "50.0%" in md
     assert "⚠️" in md
+    assert "603986" in md
+
+
+def test_format_portfolio_quote_warning_partial_gaps_above_threshold():
+    warn = format_portfolio_quote_coverage_warning(
+        {
+            "symbol_count": 5,
+            "quoted_count": 4,
+            "coverage_pct": 80.0,
+            "below_threshold": False,
+            "threshold_pct": 80.0,
+            "missing_codes": ["002273"],
+        }
+    )
+    assert warn
+    assert "4/5" in warn
+    assert "002273" in warn
+    assert "⚠️" in warn
+
+
+def test_portfolio_from_snapshot_merges_root_and_block_watchlist():
+    snap = {
+        "portfolio": {
+            "holdings": [],
+            "watchlist": [{"code": "603986", "name": "兆易"}],
+        },
+        "watchlist": [{"code": "002273", "name": "水晶"}],
+    }
+    pf = portfolio_from_snapshot(snap)
+    codes = {row["code"] for row in pf["watchlist"]}
+    assert codes == {"603986", "002273"}
+
+
+def test_portfolio_quote_coverage_for_snapshot_counts_merged_universe():
+    snap = {
+        "portfolio": {
+            "holdings": [{"code": "688008", "price": 10.0, "change_pct": 1.0, "source": "eastmoney"}],
+            "watchlist": [{"code": "603986"}],
+        },
+        "watchlist": [{"code": "002273"}],
+    }
+    cov = portfolio_quote_coverage_for_snapshot(snap, settings={"data_audit": {"min_quote_coverage_pct": 0.8}})
+    assert cov["symbol_count"] == 3
+    assert cov["quoted_count"] == 1
 
 
 def test_watchlist_adjust_manifest_summary_always_present():
