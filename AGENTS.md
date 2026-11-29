@@ -40,6 +40,11 @@ Non-obvious environment notes:
 - **Quant PM weekly digest** (no user input): after the Saturday `weekly` job (~08:30), schedule
   `30 9 * * 6 … python3 -m agent_reach.cli daily-run ops quant-digest -o ~/.agent-reach/daily_run/reports/quant-digest-latest.md --push`
   for a single Feishu summary card plus local markdown (distinct from the multi-card weekly close push).
+- **SQLite weekly backup (AR-44, validation P2#9):** Saturday ~10:00 CST run `bash scripts/ops-weekly-backup-cron.sh`
+  (or `python3 -m agent_reach.cli daily-run ops weekly-backup`). Copies `daily_run.db` via SQLite backup API plus
+  `portfolio.json` / snapshot paths; writes `~/.agent-reach/daily_run/backups/weekly/YYYY-MM-DD/manifest.json` with
+  per-file `sha256`. Cron: `CRON_TZ=Asia/Shanghai` + `0 10 * * 6 …/scripts/ops-weekly-backup-cron.sh`. Settings
+  `ops.weekly_backup` (`retain_weeks`, `portfolio_paths`).
 - **Project progress (20:00 CST, fund owner Feishu):** daily `bash scripts/ops-project-progress-cron.sh`
   (or `python3 -m agent_reach.cli daily-run ops project-progress --push`). Enable on prod via
   `ops.project_progress_feishu.enabled: true` in `config/profiles/fund_ambush_watchlist.json`
