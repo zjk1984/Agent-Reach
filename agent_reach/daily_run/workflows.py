@@ -1432,7 +1432,17 @@ def run_close(
             news_pulse_markdown=news_pulse_md,
         )
         from agent_reach.daily_run.executive_block import build_executive_context
+        from agent_reach.daily_run.symbols import portfolio_from_snapshot
+        from agent_reach.daily_run.watchlist_manager import (
+            watchlist_floor_executive_anomaly,
+            watchlist_floor_metrics,
+        )
 
+        _wl_floor = watchlist_floor_metrics(portfolio_from_snapshot(enriched), cfg)
+        _wl_exec_anomaly = watchlist_floor_executive_anomaly(
+            _wl_floor,
+            adjust_applied=bool(watchlist_adjust.get("applied")) if watchlist_adjust else None,
+        )
         feishu_result = push_report_sections(
             sections,
             settings=cfg,
@@ -1448,6 +1458,7 @@ def run_close(
                 if portfolio_summary_obj
                 else None,
                 primary_report=verify_dict,
+                anomalies=[_wl_exec_anomaly] if _wl_exec_anomaly else None,
             ),
         )
 
@@ -1484,6 +1495,8 @@ def run_close(
     wl_manifest = watchlist_adjust_manifest_summary(
         wl_result_for_manifest,
         enabled=is_watchlist_adjust_enabled(cfg),
+        portfolio=portfolio_from_snapshot(enriched),
+        settings=cfg,
     )
 
     result: dict[str, Any] = {
@@ -1624,7 +1637,11 @@ def prepare_close_run(
     from agent_reach.daily_run.watchlist_adjust_manifest import record_watchlist_adjust_for_manifest
 
     wl_summary = watchlist_adjust_manifest_summary(
-        wl_result, enabled=wl_enabled, error=wl_adjust_error
+        wl_result,
+        enabled=wl_enabled,
+        error=wl_adjust_error,
+        portfolio=pf_work,
+        settings=cfg,
     )
     wl_adjust_dict = wl_result.to_dict() if wl_result else None
     if wl_adjust_error and wl_adjust_dict is None:
