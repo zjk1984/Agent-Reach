@@ -394,6 +394,8 @@
     "intraday_block_on_audit_fail": false,
     "min_quote_coverage_pct": 0.8,
     "quote_coverage_mode": "block",
+    "min_technicals_coverage_pct": 0.5,
+    "technicals_coverage_mode": "warn",
     "required_doctor_channels": ["web", "xueqiu"],
     "harness_evolve": true
   },

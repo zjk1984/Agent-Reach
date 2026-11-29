@@ -339,15 +339,20 @@ def _attach_technicals(
     *,
     fallback_row: Optional[dict[str, Any]] = None,
     settings: Optional[dict[str, Any]] = None,
+    akshare_journal: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
     out = dict(quote)
     norm = _normalize_code(code)
     try:
         from agent_reach.daily_run.akshare_adapter import fetch_technicals
 
-        out.update(fetch_technicals(norm))
+        ak = fetch_technicals(norm)
+        out.update(ak)
+        out["technicals_source"] = "akshare"
     except Exception as exc:
         logger.warning("akshare technicals failed for {}: {}", norm, exc)
+        if akshare_journal is not None:
+            akshare_journal[norm] = str(exc)
 
     if _technicals_patch(out).get("ma20") is None and _xueqiu_technicals_enabled(settings):
         try:
@@ -368,12 +373,16 @@ def _attach_technicals(
         fb = _fallback_technicals_patch(norm, out, row=fallback_row, settings=settings)
         if fb:
             out.update(fb)
+            src = "portfolio" if (fallback_row or {}).get("ma20") is not None else "cost"
+            out["technicals_source"] = src
             logger.info(
                 "technicals fallback for {}: ma20={} source={}",
                 norm,
                 fb.get("ma20"),
-                "portfolio" if (fallback_row or {}).get("ma20") is not None else "cost",
+                src,
             )
+    elif out.get("technicals_source") in (None, ""):
+        out["technicals_source"] = "akshare"
     return out
 
 
@@ -447,6 +456,7 @@ def _backfill_missing_technicals(
     *,
     source_rows: Optional[dict[str, dict[str, Any]]] = None,
     settings: Optional[dict[str, Any]] = None,
+    akshare_journal: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
     """Fetch AKShare technicals for symbols still missing ma20 during intraday."""
     from agent_reach.daily_run.snapshot_cache import merge_technicals, save_daily_cache
@@ -465,6 +475,7 @@ def _backfill_missing_technicals(
                 code,
                 fallback_row=(source_rows or {}).get(code),
                 settings=settings,
+                akshare_journal=akshare_journal,
             )
         )
         if patch.get("ma20") is None:
@@ -497,6 +508,7 @@ def enrich_holding(
     quote_map: dict[str, dict[str, Any]],
     *,
     with_technicals: bool = False,
+    akshare_journal: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
     code = _normalize_code(str(holding.get("code", "")))
     out = dict(holding)
@@ -519,10 +531,14 @@ def enrich_holding(
             if quote.get(k) and not out.get(k):
                 out[k] = quote[k]
         if with_technicals:
-            enriched = _attach_technicals(quote, code, fallback_row=out)
+            enriched = _attach_technicals(
+                quote, code, fallback_row=out, akshare_journal=akshare_journal
+            )
             for k in _TECHNICAL_KEYS:
                 if enriched.get(k) is not None:
                     out[k] = enriched[k]
+            if enriched.get("technicals_source"):
+                out["technicals_source"] = enriched["technicals_source"]
     elif out.get("cost") is not None:
         fallback = _try_akshare_quote(code)
         if fallback and fallback.get("price") is not None:
@@ -533,10 +549,12 @@ def enrich_holding(
             if fallback.get("volume_ratio") is not None:
                 out["volume_ratio"] = fallback["volume_ratio"]
             if with_technicals:
-                enriched = _attach_technicals(fallback, code)
+                enriched = _attach_technicals(fallback, code, akshare_journal=akshare_journal)
                 for k in _TECHNICAL_KEYS:
                     if enriched.get(k) is not None:
                         out[k] = enriched[k]
+                if enriched.get("technicals_source"):
+                    out["technicals_source"] = enriched["technicals_source"]
         else:
             # Cost is not a market quote; leave price unset so P&L/display skip cost_fallback.
             out["quote_source"] = "cost_fallback"
@@ -625,6 +643,7 @@ def build_snapshot(
     quote_summary_parts: list[str] = []
     has_cost_fallback = False
     cached_technicals: dict[str, Any] = dict(daily_cache.get("technicals") or {})
+    akshare_technicals_errors: dict[str, str] = {}
 
     all_codes = [code_norm] + [
         _normalize_code(str(h.get("code", ""))) for h in holdings
@@ -649,22 +668,28 @@ def build_snapshot(
             cached_technicals,
             source_rows=source_rows_by_code,
             settings=cfg,
+            akshare_journal=akshare_technicals_errors,
         )
         _apply_cached_technicals(quote_map, cached_technicals, settings=cfg)
 
-    def _enrich_row(row: dict[str, Any], *, with_technicals: bool) -> dict[str, Any]:
+    def _enrich_row_ext(row: dict[str, Any], *, with_technicals: bool) -> dict[str, Any]:
         c = _normalize_code(str(row.get("code", "")))
         merged_map = dict(quote_map)
         if not _intraday_refresh_technicals_enabled(cfg) and c in cached_technicals:
             merged_map[c] = {**merged_map.get(c, {}), **cached_technicals[c]}
-        return enrich_holding(row, merged_map, with_technicals=with_technicals)
+        return enrich_holding(
+            row,
+            merged_map,
+            with_technicals=with_technicals,
+            akshare_journal=akshare_technicals_errors,
+        )
 
     holdings = [
-        _enrich_row(h, with_technicals=enrich_level == "full")
+        _enrich_row_ext(h, with_technicals=enrich_level == "full")
         for h in holdings
     ]
     watchlist = [
-        _enrich_row(w, with_technicals=enrich_level == "full")
+        _enrich_row_ext(w, with_technicals=enrich_level == "full")
         for w in watchlist
     ]
 
@@ -690,6 +715,7 @@ def build_snapshot(
                 c,
                 fallback_row=source_rows_by_code.get(c),
                 settings=cfg,
+                akshare_journal=akshare_technicals_errors,
             )
             quote_map[c] = enriched
             patch = _technicals_patch(enriched)
@@ -720,6 +746,7 @@ def build_snapshot(
                         code_norm,
                         fallback_row=source_rows_by_code.get(code_norm),
                         settings=cfg,
+                        akshare_journal=akshare_technicals_errors,
                     )
                 else:
                     quote_map[code_norm] = stub
@@ -806,6 +833,14 @@ def build_snapshot(
         "has_cost_fallback": has_cost_fallback,
         "quote_fetch": quote_meta,
     }
+    if enrich_level in ("full", "quotes"):
+        from agent_reach.daily_run.quote_coverage import build_technicals_fetch_meta
+
+        snapshot["technicals_fetch"] = build_technicals_fetch_meta(
+            snapshot,
+            akshare_errors=akshare_technicals_errors,
+            settings=cfg,
+        )
     rf = (macro_ctx.get("macro_signals") or {}).get("redfox")
     if isinstance(rf, dict):
         snapshot["redfox"] = rf
