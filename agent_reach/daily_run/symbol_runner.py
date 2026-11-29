@@ -129,7 +129,10 @@ def run_morning_for_symbols(
                 )
             else:
                 watchlist_adjust_summary = watchlist_adjust_manifest_summary(
-                    watchlist_adjust_result_from_dict(wl_result), enabled=True
+                    watchlist_adjust_result_from_dict(wl_result),
+                    enabled=True,
+                    portfolio=pf,
+                    settings=cfg,
                 )
         targets = symbols or resolve_target_symbols(pf, cfg, workflow="morning")
     record_watchlist_adjust_for_manifest(
@@ -912,7 +915,11 @@ def run_close_for_symbols(
                     save_portfolio(pf_work)
                     sync_snapshot_portfolio(primary_snap, pf_work)
         wl_adjust_summary = watchlist_adjust_manifest_summary(
-            wl_result, enabled=wl_enabled, error=wl_adjust_error
+            wl_result,
+            enabled=wl_enabled,
+            error=wl_adjust_error,
+            portfolio=pf_work,
+            settings=cfg,
         )
 
         from agent_reach.daily_run.berkshire.pipeline import run_close_berkshire
