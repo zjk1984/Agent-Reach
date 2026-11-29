@@ -4,16 +4,22 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 from agent_reach.daily_run.trade_calendar import (
+    is_trading_day,
     shanghai_date_of_iso,
     today_shanghai,
     trading_day_before,
     trading_day_on_or_before,
 )
+
+_SH_TZ = ZoneInfo("Asia/Shanghai")
+MORNING_PRECHECK_NOT_BEFORE = time(8, 30)
+CLOSE_PRECHECK_NOT_BEFORE = time(15, 0)
 
 SCHEDULED_OPS_JOBS = ("close", "morning", "intraday")
 PRECHECK_HEALTH_JOBS = ("close", "morning")
@@ -71,10 +77,45 @@ def feishu_ops_notify_enabled(settings: dict[str, Any], config=None) -> bool:
     return feishu_mode(cfg) is not None
 
 
+def _shanghai_now() -> datetime:
+    return datetime.now(_SH_TZ)
+
+
 def acceptable_success_dates(settings: dict[str, Any]) -> set[date]:
     today = today_shanghai()
     prev_td = trading_day_before(today, 1, settings=settings)
     return {today, prev_td}
+
+
+def acceptable_success_dates_for_job(job: str, settings: dict[str, Any]) -> set[date]:
+    """Trading-day window for freshness (narrows before morning/close slots on precheck)."""
+    today = today_shanghai()
+    prev_td = trading_day_before(today, 1, settings=settings)
+    trading, _ = is_trading_day(today, settings=settings)
+    if not trading or job not in PRECHECK_HEALTH_JOBS:
+        return {today, prev_td}
+
+    clock = _shanghai_now().time()
+    if job == "morning" and clock < MORNING_PRECHECK_NOT_BEFORE:
+        return {prev_td}
+    if job == "close" and clock < CLOSE_PRECHECK_NOT_BEFORE:
+        return {prev_td}
+    return {today, prev_td}
+
+
+def _success_recorded_at() -> str:
+    """UTC ISO stamp aligned with ``today_shanghai()`` (schedule backfill / precheck)."""
+    session = today_shanghai()
+    wall = _shanghai_now()
+    if wall.date() == session:
+        return wall.astimezone(timezone.utc).isoformat()
+    anchored = datetime.combine(session, wall.time(), tzinfo=_SH_TZ)
+    return anchored.astimezone(timezone.utc).isoformat()
+
+
+def _format_expected_trading_days(acceptable: set[date]) -> str:
+    ordered = ", ".join(sorted(d.isoformat() for d in acceptable))
+    return ordered or "?"
 
 
 def job_last_success_date(job: str, jobs: dict[str, Any]) -> Optional[date]:
@@ -101,10 +142,10 @@ def reconcile_stale_job_health(*, settings: dict[str, Any]) -> bool:
     """Persist consecutive_failures=0 when last_success is still within the trading window."""
     data = _load()
     jobs = dict(data.get("jobs") or {})
-    acceptable = acceptable_success_dates(settings)
     changed = False
 
     for job in SCHEDULED_OPS_JOBS:
+        acceptable = acceptable_success_dates_for_job(job, settings)
         entry = dict(jobs.get(job) or {})
         streak = int(entry.get("consecutive_failures") or 0)
         if streak <= 0:
@@ -138,9 +179,8 @@ def assess_job_health_entry(
 ) -> tuple[bool, str]:
     """Return (ok, detail) for one scheduled job vs trading-day expectations."""
     jobs_map = jobs if jobs is not None else (_load().get("jobs") or {})
-    acceptable = acceptable_success_dates(settings)
-    prev_td = min(acceptable) if len(acceptable) == 2 else today_shanghai()
-    today = max(acceptable) if len(acceptable) == 2 else today_shanghai()
+    acceptable = acceptable_success_dates_for_job(job, settings)
+    expected = _format_expected_trading_days(acceptable)
 
     entry = jobs_map.get(job) or {}
     streak = int(entry.get("consecutive_failures") or 0)
@@ -162,7 +202,7 @@ def assess_job_health_entry(
         return (
             False,
             f"末次成功 {wall}（交易日 {last_td.isoformat()}），"
-            f"期望 {prev_td} 或 {today}（交易日）",
+            f"期望 {expected}（交易日）",
         )
 
     wall = last_d.isoformat() if last_d else last_td.isoformat()
@@ -179,15 +219,14 @@ def record_job_outcome(
     data = _load()
     jobs = data["jobs"]
     entry = jobs.get(job) or {"consecutive_failures": 0, "last_success_at": None, "last_error": None}
-    now = datetime.now(timezone.utc).isoformat()
 
     if success:
         entry["consecutive_failures"] = 0
-        entry["last_success_at"] = now
+        entry["last_success_at"] = _success_recorded_at()
         entry["last_error"] = None
     else:
         entry["consecutive_failures"] = int(entry.get("consecutive_failures") or 0) + 1
-        entry["last_failure_at"] = now
+        entry["last_failure_at"] = datetime.now(timezone.utc).isoformat()
         entry["last_error"] = (error or "unknown")[:500]
 
     jobs[job] = entry
