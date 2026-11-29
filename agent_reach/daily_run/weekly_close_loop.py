@@ -221,6 +221,14 @@ def summarize_close_card_predictions(
                     week_fc,
                     settings=settings,
                 )
+                from agent_reach.daily_run.mss_spread_optimize_harness import (
+                    persist_mss_spread_optimize_closure,
+                )
+
+                base["mss_spread_optimize"] = persist_mss_spread_optimize_closure(
+                    week_fc,
+                    settings=settings,
+                )
         base["monthly_optimization"] = build_monthly_accuracy_summary(as_of=week_end, settings=settings)
     except Exception:
         pass
