@@ -995,7 +995,7 @@
   "hot_news": {
     "enabled": true,
     "platforms": ["60s", "weibo", "zhihu", "it-news"],
-    "base_urls": ["http://127.0.0.1:8787", "https://60s.viki.moe"],
+    "base_urls": ["https://60s.viki.moe", "http://127.0.0.1:8787"],
     "cache_ttl_seconds": 600,
     "timeout_seconds": 12,
     "limit_per_platform": 20,

@@ -51,7 +51,7 @@ Non-obvious environment notes:
   [60s](https://github.com/vikiboss/60s). Auto-deploy (native, no Docker):
   `python3 -m agent_reach.cli daily-run hot-news install` — requires Node.js 22.6+, git, npm.
   Optional Docker: `--mode docker`. Configure `hot_news.base_urls` in settings (default
-  `http://127.0.0.1:8787` then `https://60s.viki.moe`).
+  `https://60s.viki.moe` then optional local `http://127.0.0.1:8787`).
 - **Kronos (Sunday forecast blend + close-day technical)**: `kronos.enabled=true` in
   `~/.agent-reach/daily_run_settings.json` (this machine's user override, not the repo default,
   which stays `false`) with `tokenizer_model`/`predictor_model` pointing at **local ModelScope**
