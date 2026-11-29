@@ -134,6 +134,25 @@ def add_ops_subparser(p_daily_sub: argparse._SubParsersAction) -> None:
         help="Not implemented — reconcile is read-only; flag rejected if set",
     )
 
+    p_backup = p_ops_sub.add_parser(
+        "weekly-backup",
+        help="Weekly SQLite + portfolio snapshot backup with sha256 manifest (AR-44)",
+    )
+    p_backup.add_argument(
+        "-o",
+        "--output-dir",
+        default="",
+        help="Backup directory (default: ~/.agent-reach/daily_run/backups/weekly/YYYY-MM-DD)",
+    )
+    p_backup.add_argument("--as-of", default="", help="ISO date for folder name (default: today Shanghai)")
+    p_backup.add_argument("--dry-run", action="store_true", help="Checksum sources only; do not copy files")
+    p_backup.add_argument("--json", action="store_true", help="Print JSON result")
+    p_backup.add_argument(
+        "--force",
+        action="store_true",
+        help="Run even when ops.weekly_backup.enabled is false",
+    )
+
 
 def cmd_ops(args: argparse.Namespace) -> None:
     action = args.ops_action
@@ -253,6 +272,45 @@ def cmd_ops(args: argparse.Namespace) -> None:
             except FeishuError as exc:
                 print(f"❌ Feishu push failed: {exc}", file=sys.stderr)
                 sys.exit(1)
+        return
+
+    if action == "weekly-backup":
+        from agent_reach.daily_run.ops_sqlite_backup import run_weekly_backup
+
+        as_of: Optional[date] = date.fromisoformat(args.as_of) if args.as_of else None
+        out_dir = Path(args.output_dir).expanduser() if args.output_dir else None
+        eff_settings = dict(settings)
+        if args.force:
+            eff_settings = dict(eff_settings)
+            eff_ops = dict(eff_settings.get("ops") or {})
+            eff_wb = dict(eff_ops.get("weekly_backup") or {})
+            eff_wb["enabled"] = True
+            eff_ops["weekly_backup"] = eff_wb
+            eff_settings["ops"] = eff_ops
+
+        result = run_weekly_backup(
+            settings=eff_settings,
+            backup_dir=out_dir,
+            dry_run=args.dry_run,
+            as_of=as_of,
+        )
+        if args.json:
+            print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        else:
+            lines = [
+                f"weekly-backup ok={result.ok} skipped={result.skipped}",
+                f"dir: {result.backup_dir}",
+            ]
+            if result.manifest_path:
+                lines.append(f"manifest: {result.manifest_path}")
+            if result.skip_reason:
+                lines.append(f"reason: {result.skip_reason}")
+            for art in result.artifacts:
+                flag = "MISSING" if art.missing else "ok"
+                digest = art.sha256 or "-"
+                lines.append(f"  [{flag}] {art.logical_name} sha256={digest[:12]}… bytes={art.bytes}")
+            print("\n".join(lines))
+        sys.exit(0 if result.ok or result.skipped else 1)
         return
 
     if action == "ledger-reconcile":

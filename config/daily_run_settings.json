@@ -1892,6 +1892,17 @@
       "include_watchlist": true,
       "push_warn": true,
       "extra_codes": []
+    },
+    "weekly_backup": {
+      "enabled": true,
+      "retain_weeks": 12,
+      "use_sqlite_backup_api": true,
+      "portfolio_paths": [
+        "portfolio.json",
+        "last_morning.json",
+        "last_snapshot.json",
+        "trade_ledger.jsonl"
+      ]
     }
   }
 }
