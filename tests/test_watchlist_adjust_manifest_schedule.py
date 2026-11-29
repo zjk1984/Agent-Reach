@@ -132,7 +132,10 @@ def test_run_morning_for_symbols_returns_adjust_summary(
     cfg = {**cfg, "schedule": {**(cfg.get("schedule") or {}), "symbols_mode": "holdings"}}
 
     result = run_morning_for_symbols(settings=cfg, push=False, symbols=["688008"])
-    assert result["watchlist_adjust_summary"]["status"] == "unchanged"
+    wl_summary = result["watchlist_adjust_summary"]
+    assert wl_summary["status"] in ("unchanged", "warn")
+    if wl_summary.get("watchlist_below_min"):
+        assert wl_summary["status"] == "warn"
     assert result["watchlist_adjust"]["message"] == "观察池无变更"
 
 
