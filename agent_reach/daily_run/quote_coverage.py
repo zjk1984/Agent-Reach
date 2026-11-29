@@ -170,6 +170,16 @@ def enrich_quote_fetch_meta(
     return out
 
 
+def _format_missing_codes_sample(missing: list[str], *, limit: int = 5) -> str:
+    codes = [str(c) for c in missing if c]
+    if not codes:
+        return ""
+    sample = ", ".join(codes[:limit])
+    if len(codes) > limit:
+        sample += f" 等{len(codes)}只"
+    return sample
+
+
 def format_portfolio_quote_coverage_warning(coverage: dict[str, Any]) -> Optional[str]:
     if not coverage or int(coverage.get("symbol_count") or 0) <= 0:
         return None
@@ -177,16 +187,41 @@ def format_portfolio_quote_coverage_warning(coverage: dict[str, Any]) -> Optiona
     quoted = int(coverage.get("quoted_count") or 0)
     total = int(coverage.get("symbol_count") or 0)
     threshold = float(coverage.get("threshold_pct") or 80)
-    flag = " ⚠️" if coverage.get("below_threshold") else ""
+    missing = list(coverage.get("missing_codes") or [])
+    below = bool(coverage.get("below_threshold"))
     line = f"**行情覆盖：** {quoted}/{total}（{pct:.1f}%）"
-    if coverage.get("below_threshold"):
-        line += f"，低于阈值 {threshold:.0f}%{flag}"
-    elif flag:
-        line += flag
-    missing = coverage.get("missing_codes") or []
-    if missing and coverage.get("below_threshold"):
-        sample = ", ".join(missing[:5])
-        if len(missing) > 5:
-            sample += f" 等{len(missing)}只"
-        line += f"（缺报价：{sample}）"
+    if below:
+        line += f"，低于阈值 {threshold:.0f}% ⚠️"
+    elif missing:
+        line += " ⚠️"
+    missing_sample = _format_missing_codes_sample(missing)
+    if missing_sample:
+        line += f"（缺报价：{missing_sample}）"
     return line
+
+
+def format_portfolio_quote_coverage_note(coverage: dict[str, Any]) -> Optional[str]:
+    line = format_portfolio_quote_coverage_warning(coverage)
+    if not line:
+        return None
+    return line.replace("**", "")
+
+
+def portfolio_quote_coverage_executive_anomaly(coverage: dict[str, Any]) -> Optional[str]:
+    """One-line Feishu Executive anomaly for merged holdings + watchlist quote gaps."""
+    if not coverage or int(coverage.get("symbol_count") or 0) <= 0:
+        return None
+    quoted = int(coverage.get("quoted_count") or 0)
+    total = int(coverage.get("symbol_count") or 0)
+    pct = float(coverage.get("coverage_pct") or 0)
+    threshold = float(coverage.get("threshold_pct") or 80)
+    missing = list(coverage.get("missing_codes") or [])
+    if not coverage.get("below_threshold") and not missing:
+        return None
+    base = f"组合行情覆盖 {quoted}/{total}（{pct:.1f}%）"
+    if coverage.get("below_threshold"):
+        base += f"，低于阈值 {threshold:.0f}%"
+    missing_sample = _format_missing_codes_sample(missing, limit=3)
+    if missing_sample:
+        base += f"；缺 {missing_sample}"
+    return base
