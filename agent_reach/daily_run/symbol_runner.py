@@ -555,9 +555,9 @@ def run_intraday_for_symbols(
         primary_report: dict[str, Any] = {}
         closure_line = None
         for row in ordered_results:
-            inner = (row.get("result") or {}).get("trade") or {}
-            if inner.get("decision_closure_line"):
-                closure_line = inner.get("decision_closure_line")
+            run = row.get("result") or {}
+            if run.get("decision_closure_line"):
+                closure_line = run.get("decision_closure_line")
             ev = ((row.get("result") or {}).get("scan") or {}).get("evaluation") or {}
             rep = ev.get("report") or {}
             if rep and not primary_report:
