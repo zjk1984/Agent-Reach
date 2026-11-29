@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from agent_reach.daily_run.intraday import _decide_trade
 from agent_reach.daily_run.intraday_policy import intraday_audit_block_reason
 from agent_reach.daily_run.pipeline import evaluate_snapshot
