@@ -907,6 +907,10 @@ def build_snapshot(
     except Exception:
         pass
 
+    from agent_reach.daily_run.quote_coverage import tag_snapshot_quote_fallbacks
+
+    tag_snapshot_quote_fallbacks(snapshot, settings=cfg)
+
     snapshot["data_provenance"] = router.get_provenance_status()
     return snapshot
 
