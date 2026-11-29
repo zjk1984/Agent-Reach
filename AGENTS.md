@@ -37,9 +37,13 @@ Non-obvious environment notes:
 - **Ops quote probe (06:55 CST, AR-34):** after precheck run `bash scripts/ops-quote-probe.sh`
  (small holdings+watchlist D1 pull; stale/missing → **WARN** + optional Feishu, **exit 0**;
  manifest `runs/YYYY-MM-DD/quote_probe_*.json`; settings `ops.quote_probe`).
-- **Quant PM weekly digest** (no user input): after the Saturday `weekly` job (~08:30), schedule
-  `30 9 * * 6 … python3 -m agent_reach.cli daily-run ops quant-digest -o ~/.agent-reach/daily_run/reports/quant-digest-latest.md --push`
+- **Quant PM weekly digest (09:30 CST Sat, AR-59):** after the Saturday `weekly` job (`30 8 * * 6`
+  from `daily-run schedule install`, ~08:30), run `bash scripts/ops-quant-digest-cron.sh`
+  (or `python3 -m agent_reach.cli daily-run ops quant-digest -o ~/.agent-reach/daily_run/reports/quant-digest-latest.md --push`)
   for a single Feishu summary card plus local markdown (distinct from the multi-card weekly close push).
+  Cron: `CRON_TZ=Asia/Shanghai` + `30 9 * * 6 …/scripts/ops-quant-digest-cron.sh` (UTC equiv.
+  `30 1 * * 6`). Logs: `~/.agent-reach/daily_run/logs/quant-digest-YYYY-MM-DD.log`. Output:
+  `~/.agent-reach/daily_run/reports/quant-digest-latest.md` (override `QUANT_DIGEST_OUTPUT`).
 - **Project progress (20:00 CST, fund owner Feishu):** daily `bash scripts/ops-project-progress-cron.sh`
   (or `python3 -m agent_reach.cli daily-run ops project-progress --push`). Enable on prod via
   `ops.project_progress_feishu.enabled: true` in `config/profiles/fund_ambush_watchlist.json`
