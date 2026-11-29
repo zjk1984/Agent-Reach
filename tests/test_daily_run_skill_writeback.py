@@ -125,7 +125,13 @@ class TestSkillWriteback:
         monkeypatch.setenv("HOME", str(tmp_path))
         sync_cursor_agent_skills_to_local()
         for name in ("daily-run-code-walk", "daily-run-pnl-overview"):
-            source_dir = Path(__file__).resolve().parents[1] / ".cursor" / "skills" / name
+            source_dir = (
+                Path(__file__).resolve().parents[1]
+                / "agent_reach"
+                / "skill"
+                / "cursor"
+                / name
+            )
             dest_dir = tmp_path / ".cursor" / "skills" / name
             for subdir_name in ("scripts", "references"):
                 src_subdir = source_dir / subdir_name
