@@ -37,6 +37,7 @@ Non-obvious environment notes:
 - **Ops quote probe (06:55 CST, AR-34):** after precheck run `bash scripts/ops-quote-probe.sh`
  (small holdings+watchlist D1 pull; stale/missing → **WARN** + optional Feishu, **exit 0**;
  manifest `runs/YYYY-MM-DD/quote_probe_*.json`; settings `ops.quote_probe`).
+- **AR-7 backlog（repo 镜像）：** `docs/project-optimization-backlog.md`（勾选与 `main` 同步；摘录见 `docs/validation-roadmap.md`）。
 - **Quant PM weekly digest** (no user input): after the Saturday `weekly` job (~08:30), schedule
   `30 9 * * 6 … python3 -m agent_reach.cli daily-run ops quant-digest -o ~/.agent-reach/daily_run/reports/quant-digest-latest.md --push`
   for a single Feishu summary card plus local markdown (distinct from the multi-card weekly close push).
