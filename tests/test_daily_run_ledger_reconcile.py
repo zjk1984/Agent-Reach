@@ -108,6 +108,7 @@ def test_run_ledger_reconcile_portfolio_matches(tmp_path, monkeypatch):
         portfolio_path=portfolio,
         focus_codes=["000725"],
         mark_dates=[date(2026, 10, 23)],
+        settings={"ledger_reconcile": {"weekly_realized_enabled": False}},
     )
     row = next(h for h in result.holdings if h.code == "000725")
     assert row.shares_match is True
