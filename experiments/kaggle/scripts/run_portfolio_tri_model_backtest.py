@@ -92,9 +92,9 @@ def _score_predictions(
         )
         prev = actual_close
 
-    if rows and model in ("kronos_small", "mc", "blend"):
+    if rows and model in ("kronos_small", "kronos_base", "mc", "blend"):
         actual_cum = (prev - anchor_close) / anchor_close * 100 if anchor_close else 0.0
-        if model == "kronos_small":
+        if model in ("kronos_small", "kronos_base"):
             pred_cum = float(predicted.get("cum_change_pct") or 0)
         elif model == "mc":
             pred_cum = sum(

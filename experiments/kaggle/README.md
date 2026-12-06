@@ -1,6 +1,6 @@
 # Kronos-base Kaggle 实验原型
 
-**缺口：Kaggle 实跑未执行、需 leader 补跑。** 本目录提供 kernel 源码、样例输入与本地 small 对照；禁止伪造 base 推理结果。
+**TASK-12R**：Kronos-base 回测在 **Cursor 云端 CPU** 执行（非 ubuntu、非 Kaggle）；见 `tri_model_backtest.py` 与 `reports/tri_model_backtest_base_cloud.json`。Kaggle kernel 仍保留作历史设计，**禁止伪造 base 推理结果**。
 
 ## 目录
 
@@ -31,10 +31,19 @@
 4. 运行后下载 `predictions.json` 到 `experiments/kaggle/sample_output/predictions_base.json`。
 5. （可选）本地合并评分：将 base 路径填入回测脚本的 `--base-predictions`（待实现 merge 子命令）。
 
-## 本地回测（无需 Kaggle）
+## 云端 Kronos-base 回测（TASK-12R）
 
 ```bash
-cd /path/to/cursor-kronos-kaggle-base-exp
+export KMP_DUPLICATE_LIB_OK=TRUE OMP_NUM_THREADS=1 HF_ENDPOINT=https://hf-mirror.com
+# 依赖：FaceCat-Kronos @ ~/.agent-reach/vendor，hf-mirror 拉取 NeoQuasar/Kronos-base
+python3 experiments/kaggle/tri_model_backtest.py \
+  --folds 6 --holdout-days 5 \
+  -o experiments/kaggle/reports/tri_model_backtest_base_cloud.json
+```
+
+## 本地 small / MC / blend（TASK-11）
+
+```bash
 python3 experiments/kaggle/scripts/run_portfolio_tri_model_backtest.py \
   --folds 6 --holdout-days 5 \
   -o experiments/kaggle/reports/tri_model_backtest.json
