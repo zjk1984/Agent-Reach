@@ -89,6 +89,7 @@ class LedgerReconcileResult:
     cost_marks: list[CostMarkRow]
     warnings: list[str]
     ok: bool
+    book_vs_market: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -108,6 +109,7 @@ class LedgerReconcileResult:
             "cost_marks": [r.to_dict() for r in self.cost_marks],
             "warnings": list(self.warnings),
             "ok": self.ok,
+            "book_vs_market": dict(self.book_vs_market or {}),
         }
 
 
@@ -414,6 +416,19 @@ def run_ledger_reconcile(
 
     ok = not mismatch and not any("现金偏差" in w for w in warnings) and bool(journal.get("passed"))
 
+    from agent_reach.daily_run.market_value_stats import reconcile_book_vs_market
+    from agent_reach.daily_run.symbols import build_enriched_symbols
+
+    enriched = build_enriched_symbols({"portfolio": portfolio})
+    book_vs_market = reconcile_book_vs_market(portfolio, enriched)
+    gap = book_vs_market.get("book_vs_market_gap")
+    if gap is not None and abs(float(gap)) >= 1.0:
+        warnings.append(
+            f"账面 total vs 市值法差额 ¥{float(gap):+,.2f} "
+            f"(book ¥{float(book_vs_market.get('book_total_stored') or 0):,.2f} "
+            f"vs MTM ¥{float(book_vs_market.get('market_value_total') or 0):,.2f}，只报告不调账)"
+        )
+
     return LedgerReconcileResult(
         as_of=day.isoformat(),
         dry_run=dry_run,
@@ -431,6 +446,7 @@ def run_ledger_reconcile(
         cost_marks=cost_marks,
         warnings=warnings,
         ok=ok,
+        book_vs_market=book_vs_market,
     )
 
 
@@ -490,6 +506,18 @@ def render_ledger_reconcile_markdown(result: LedgerReconcileResult | dict[str, A
                 f"{r.get('quote_source') or '—'} | {r.get('manifest_close')} | {r.get('mark_price')} | {eq} |"
             )
         lines.append("")
+
+    bvm = data.get("book_vs_market") or {}
+    if bvm:
+        lines.extend(
+            [
+                "## 账面 total vs 市值法（只读）",
+                f"- 市值法 total: ¥{float(bvm.get('market_value_total') or 0):,.2f}",
+                f"- 账面 total（portfolio.json）: ¥{float(bvm.get('book_total_stored') or 0):,.2f}",
+                f"- 差额: ¥{float(bvm.get('book_vs_market_gap') or 0):+,.2f}",
+                "",
+            ]
+        )
 
     journal = data.get("journal") or {}
     j = journal.get("journal") or {}

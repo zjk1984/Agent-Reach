@@ -1,0 +1,50 @@
+{
+  "as_of": "2026-12-06",
+  "portfolio": {
+    "cash": 47194.53,
+    "total": 103863.53,
+    "trade_session_date": "2026-12-06",
+    "holdings": [
+      {
+        "code": "000725",
+        "name": "京东方A",
+        "shares": 2600,
+        "cost": 5.9532,
+        "price": 4.30167,
+        "quote_source": "eastmoney",
+        "change_pct": -1.5
+      },
+      {
+        "code": "002583",
+        "name": "海能达",
+        "shares": 2500,
+        "cost": 12.618,
+        "price": 8.67047,
+        "quote_source": "eastmoney",
+        "change_pct": 0.94
+      },
+      {
+        "code": "688008",
+        "name": "澜起科技",
+        "shares": 100,
+        "cost": 255.87,
+        "price": 147.292,
+        "quote_source": "eastmoney",
+        "change_pct": -3.38
+      }
+    ]
+  },
+  "jack_truth": {
+    "market_value_total": 94782.53,
+    "book_total_stored": 103863.53,
+    "book_vs_market_gap": 9081.0,
+    "legacy_peak_nav": 184182.47,
+    "drawdown_pct": 48.54,
+    "weights_pct": {
+      "000725": 11.8,
+      "002583": 22.87,
+      "688008": 15.54,
+      "cash": 49.79
+    }
+  }
+}

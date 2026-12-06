@@ -89,13 +89,27 @@ def portfolio_nav_headline(
     latest_pnl_end_total: Optional[float] = None,
 ) -> dict[str, Any]:
     cash = portfolio.get("cash")
-    total = portfolio.get("total")
-    nav = latest_pnl_end_total if latest_pnl_end_total is not None else total
+    if latest_pnl_end_total is not None:
+        nav = latest_pnl_end_total
+        nav_source = "pnl_history"
+    else:
+        from agent_reach.daily_run.market_value_stats import compute_market_value_total
+        from agent_reach.daily_run.symbols import build_enriched_symbols
+
+        enriched = build_enriched_symbols({"portfolio": portfolio})
+        nav = compute_market_value_total(portfolio, enriched)
+        nav_source = "market_value_mtm"
+    cash_ratio = portfolio.get("cash_ratio")
+    if nav and cash is not None:
+        try:
+            cash_ratio = round(float(cash) / float(nav), 4)
+        except (TypeError, ValueError, ZeroDivisionError):
+            pass
     return {
         "nav": float(nav) if nav is not None else None,
         "cash": float(cash) if cash is not None else None,
-        "cash_ratio": portfolio.get("cash_ratio"),
-        "nav_source": "pnl_history" if latest_pnl_end_total is not None else "portfolio_config",
+        "cash_ratio": cash_ratio,
+        "nav_source": nav_source,
     }
 
 
