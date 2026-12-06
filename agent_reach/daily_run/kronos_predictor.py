@@ -585,6 +585,8 @@ def blend_symbol_days_with_kronos(
             divergences.append(ds)
         days[ds] = {
             **mc,
+            "mc_change_pct": round(mc_exp, 2),
+            "blend_weight": round(float(blend_weight), 4),
             "expected_change_pct": blended,
             "change_pct_range": [round(lo, 2), round(hi, 2)],
             "direction": new_dir,

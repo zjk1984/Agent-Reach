@@ -1009,15 +1009,14 @@ def run_close(
     forecast_review_md = ""
     improvements_md = ""
     improvements = None
+    mss_for_review = enriched.get("mss_final")
+    if mss_for_review is None:
+        mss_for_review = verify_dict.get("current_mss")
     try:
         from agent_reach.daily_run.week_forecast_tracker import (
             render_forecast_review_markdown,
             review_active_forecast,
         )
-
-        mss_for_review = enriched.get("mss_final")
-        if mss_for_review is None:
-            mss_for_review = verify_dict.get("current_mss")
         forecast_review = review_active_forecast(
             enriched,
             settings=cfg,
@@ -1027,6 +1026,17 @@ def run_close(
             forecast_review_md = render_forecast_review_markdown(forecast_review)
     except Exception as exc:
         _workflow_harness_error(harness_errors, "forecast_review", exc)
+
+    try:
+        from agent_reach.daily_run.forecast_eval_loop import run_eval_loop_at_close
+
+        run_eval_loop_at_close(
+            enriched,
+            settings=cfg,
+            mss_actual=mss_for_review,
+        )
+    except Exception as exc:
+        _workflow_harness_error(harness_errors, "forecast_eval_loop", exc)
 
     xueqiu_hit_settle: dict[str, Any] = {}
     try:
