@@ -282,8 +282,9 @@ def _recalc_total_from_enriched(
     enriched: dict[str, dict[str, Any]],
 ) -> float:
     """Mark-to-market total using live enriched prices (not cost basis on holdings)."""
-    cash = float(portfolio.get("cash") or 0)
-    return round(cash + _stock_mv_from_enriched(portfolio, enriched), 2)
+    from agent_reach.daily_run.market_value_stats import compute_market_value_total
+
+    return compute_market_value_total(portfolio, enriched)
 
 
 def _stock_mv_from_enriched(

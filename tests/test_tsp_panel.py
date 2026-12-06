@@ -218,7 +218,9 @@ def test_panel_reader(isolated_panel_env):
     # 1. Portfolio
     pf = reader.get_portfolio_status()
     assert pf["cash"] == 50000.0
-    assert pf["total_equity"] == 100000.0
+    assert pf["total_equity"] == 72000.0  # MTM: 50k cash + 100×220
+    assert pf["book_total_stored"] == 100000.0
+    assert pf["book_vs_market_gap"] == pytest.approx(28000.0, abs=0.01)
     assert pf["holdings_count"] == 1
     h0 = pf["holdings"][0]
     assert h0["code"] == "688008"

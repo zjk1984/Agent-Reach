@@ -2031,21 +2031,10 @@ def _add_bought_shares(
 
 
 def _recalc_totals(pf: dict[str, Any], enriched: dict[str, dict[str, Any]]) -> None:
+    from agent_reach.daily_run.market_value_stats import compute_market_value_total
+
     cash = float(pf.get("cash") or 0)
-    mv = 0.0
-    for h in pf.get("holdings") or []:
-        code = _normalize_code(str(h.get("code", "")))
-        # Merge enriched (freshest quote) over the holding's own possibly-stale
-        # embedded `price` first — same idiom as `_holding_unrealized_pnl` —
-        # so `total`/`cash_ratio` mark to the same price used elsewhere for
-        # per-holding P&L (e.g. weekly_report._holding_pnl_rows), instead of a
-        # snapshot price captured earlier in the same run.
-        row = {**h, **enriched.get(code, {})}
-        price = _price_for(row, enriched)
-        if price is None:
-            continue
-        mv += int(h.get("shares") or 0) * float(price)
-    total = round(cash + mv, 2)
+    total = compute_market_value_total(pf, enriched)
     pf["total"] = total
     pf["cash_ratio"] = round(cash / total, 4) if total > 0 else 1.0
 
