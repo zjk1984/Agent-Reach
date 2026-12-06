@@ -131,7 +131,29 @@ def add_ops_subparser(p_daily_sub: argparse._SubParsersAction) -> None:
     p_recon.add_argument(
         "--apply",
         action="store_true",
-        help="Not implemented — reconcile is read-only; flag rejected if set",
+        help="Rewrite portfolio to seed+ledger FIFO (creates .bak); default is read-only",
+    )
+    p_recon.add_argument(
+        "--push",
+        action="store_true",
+        help="Feishu card when material mismatch (uses existing Feishu config; skipped if ok)",
+    )
+
+    p_integrity = p_ops_sub.add_parser(
+        "ledger-integrity",
+        help="Read-only trade_ledger.jsonl anomaly scan (never mutates source)",
+    )
+    p_integrity.add_argument(
+        "--ledger",
+        default="",
+        help="trade_ledger.jsonl path (default: ~/.agent-reach/daily_run/)",
+    )
+    p_integrity.add_argument("-o", "--output", default="", help="Write JSON or .md report to path")
+    p_integrity.add_argument("--json", action="store_true", help="Print JSON to stdout")
+    p_integrity.add_argument(
+        "--markdown",
+        action="store_true",
+        help="With -o, write markdown; stdout stays JSON unless --markdown alone",
     )
 
     p_backup = p_ops_sub.add_parser(
@@ -314,16 +336,34 @@ def cmd_ops(args: argparse.Namespace) -> None:
         return
 
     if action == "ledger-reconcile":
-        if args.apply:
-            print("❌ ledger-reconcile is read-only; omit --apply", file=sys.stderr)
-            sys.exit(2)
-        from agent_reach.daily_run.ledger_reconcile import render_ledger_reconcile_markdown, run_ledger_reconcile
+        from agent_reach.daily_run.ledger_reconcile import (
+            apply_portfolio_ledger_align,
+            render_ledger_reconcile_markdown,
+            run_ledger_reconcile,
+        )
 
         as_of: Optional[date] = date.fromisoformat(args.as_of) if args.as_of else None
         ledger_path = Path(args.ledger).expanduser() if args.ledger else None
         portfolio_path = Path(args.portfolio).expanduser() if args.portfolio else None
         focus = [c.strip() for c in str(args.focus).split(",") if c.strip()]
         mark_dates = [date.fromisoformat(d.strip()) for d in str(args.mark_dates).split(",") if d.strip()]
+        if args.apply:
+            applied = apply_portfolio_ledger_align(
+                settings=settings,
+                portfolio_path=portfolio_path,
+                ledger_path=ledger_path,
+                as_of=as_of,
+            )
+            if args.json:
+                print(json.dumps(applied, ensure_ascii=False, indent=2))
+            else:
+                print(
+                    f"✅ portfolio 已按 seed + ledger 回放对齐 → {applied.get('portfolio_path')}\n"
+                    f"   备份: {applied.get('backup_path') or '—'}\n"
+                    f"   seed: {applied.get('seed_source')} · 应用流水 {applied.get('ledger_entries_applied')} 条"
+                )
+                print(render_ledger_reconcile_markdown(applied["reconcile"]))
+            sys.exit(0 if applied.get("ok") else 1)
         result = run_ledger_reconcile(
             as_of=as_of,
             settings=settings,
@@ -337,7 +377,50 @@ def cmd_ops(args: argparse.Namespace) -> None:
             print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         else:
             print(render_ledger_reconcile_markdown(result))
+
+        if args.push and not result.ok:
+            from agent_reach.config import Config
+            from agent_reach.daily_run.ledger_reconcile import ledger_reconcile_feishu_card
+            from agent_reach.integrations.feishu import FeishuError, feishu_mode, send_card
+
+            material = not (result.ledger_pnl_dual or {}).get("within_tolerance", True) or not (
+                result.weekly_realized.within_tolerance if result.weekly_realized else True
+            )
+            if material and feishu_mode(Config()) is not None:
+                title, body, tpl = ledger_reconcile_feishu_card(result)
+                try:
+                    send_card(Config(), title, body, template=tpl)
+                    print("✅ Feishu ledger-reconcile card sent", file=sys.stderr)
+                except FeishuError as exc:
+                    print(f"❌ Feishu push failed: {exc}", file=sys.stderr)
         sys.exit(0 if result.ok else 1)
+        return
+
+    if action == "ledger-integrity":
+        from agent_reach.daily_run.ledger_integrity import (
+            render_ledger_integrity_markdown,
+            scan_trade_ledger_integrity,
+            write_ledger_integrity_report,
+        )
+
+        ledger_path = Path(args.ledger).expanduser() if args.ledger else None
+        report = scan_trade_ledger_integrity(ledger_path, settings=settings)
+        out_path = Path(args.output).expanduser() if args.output else None
+        if out_path:
+            write_ledger_integrity_report(
+                report,
+                output_path=out_path,
+                as_markdown=bool(args.markdown or str(out_path).endswith(".md")),
+            )
+            print(f"✅ integrity report: {out_path}", file=sys.stderr)
+        if args.json or not out_path or not args.markdown:
+            if args.markdown and not args.json and not out_path:
+                print(render_ledger_integrity_markdown(report))
+            elif args.json or not out_path:
+                print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+        elif args.markdown and out_path:
+            pass
+        sys.exit(0 if report.ok else 1)
         return
 
     print(f"Unknown ops action: {action}")

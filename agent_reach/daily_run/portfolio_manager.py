@@ -337,12 +337,19 @@ def append_trade_ledger(
     trade_id: Optional[str] = None,
     decision_action: Optional[str] = None,
     path: Optional[Path] = None,
+    settings: Optional[dict[str, Any]] = None,
 ) -> list[dict[str, Any]]:
     """Append ledger row; return enriched action dicts (incl. FIFO realized_pnl on sells)."""
     if not actions:
         return []
     p = path or default_ledger_path()
     p.parent.mkdir(parents=True, exist_ok=True)
+
+    from agent_reach.daily_run.ledger_integrity import prepare_trade_ledger_append
+
+    append_plan = prepare_trade_ledger_append(actions, trade_id=trade_id, path=p, settings=settings)
+    trade_id = append_plan.trade_id
+
     at = datetime.now(timezone.utc).isoformat()
     raw_actions = [a.to_dict() for a in actions]
     from agent_reach.daily_run.realized_pnl import (
@@ -373,6 +380,8 @@ def append_trade_ledger(
         trade_id=trade_id,
         opening_costs=opening_costs or None,
     )
+    if not append_plan.should_append:
+        return enriched
     entry = {
         "at": at,
         "trade_id": trade_id,
