@@ -1528,6 +1528,35 @@ def run_close(
     }
     if harness_errors:
         result["harness_errors"] = harness_errors
+
+    if portfolio_summary_obj is not None and audit.passed:
+        try:
+            from agent_reach.daily_run.close_daily_report import persist_close_daily_report
+            from agent_reach.daily_run.snapshot_builder import load_portfolio
+
+            anomaly_notes: list[str] = []
+            if enriched.get("baseline_note"):
+                anomaly_notes.append(str(enriched["baseline_note"]))
+            try:
+                close_pf = load_portfolio(settings=cfg)
+            except FileNotFoundError:
+                close_pf = pf if isinstance(pf, dict) else None
+            else:
+                close_pf = close_pf if isinstance(close_pf, dict) else None
+            close_daily = persist_close_daily_report(
+                portfolio_summary=portfolio_summary_obj.to_dict(),
+                settings=cfg,
+                portfolio=close_pf,
+                market_review=market_review_obj,
+                audit=audit,
+                harness_errors=harness_errors or None,
+                anomaly_notes=anomaly_notes or None,
+            )
+            if close_daily.get("ok"):
+                result["close_daily_report"] = close_daily
+        except Exception as exc:
+            _workflow_harness_error(harness_errors, "close_daily_report", exc)
+
     try:
         from agent_reach.daily_run.storage.hooks import maybe_auto_distill
 
