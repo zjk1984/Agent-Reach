@@ -35,6 +35,16 @@ Non-obvious environment notes:
 - **Ops trading-day precheck (Phase A):** weekday ~06:50 CST run `bash scripts/ops-trading-day-precheck.sh`
  (git main、pip editable、job_health close/morning、doctor smoke、磁盘；非交易日自动跳过).
 - **Ops quote probe (06:55 CST, AR-34):** after precheck run `bash scripts/ops-quote-probe.sh`
+- **Ops trading-day selfcheck (08:15 CST, TASK-16):** before the 08:20 open window run
+  `bash scripts/ops-trading-day-selfcheck.sh` (read-only; JSON status
+  `~/.agent-reach/daily_run/ops/trading-day-selfcheck-YYYY-MM-DD.json`, schema
+  `TRADING_DAY_SELFCHECK_SCHEMA_VERSION` in `ops_trading_day_selfcheck.py`). Cron:
+  `CRON_TZ=Asia/Shanghai` + `15 8 * * 1-5 …/scripts/ops-trading-day-selfcheck.sh`. Logs:
+  `~/.agent-reach/daily_run/logs/selfcheck-YYYY-MM-DD.log`.
+- **Close daily report (11-field, TASK-05):** on successful `run_close` with passing audit,
+  writes `~/.agent-reach/daily_run/reports/close-daily-YYYY-MM-DD.md` (+ sibling `.json`).
+  Optional Project mirror: `ops.close_daily_report.mirror_dir` in user settings. Format:
+  coordinator store `docs/daily-close-report-format-2026-12-06.md`.
  (small holdings+watchlist D1 pull; stale/missing → **WARN** + optional Feishu, **exit 0**;
  manifest `runs/YYYY-MM-DD/quote_probe_*.json`; settings `ops.quote_probe`).
 - **Quant PM weekly digest** (no user input): after the Saturday `weekly` job (~08:30), schedule
