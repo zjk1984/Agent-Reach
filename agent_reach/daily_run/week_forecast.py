@@ -133,6 +133,12 @@ def save_forecast(forecast: dict[str, Any]) -> Path:
         on_forecast(forecast, source_path=str(path))
     except Exception:
         pass
+    try:
+        from agent_reach.daily_run.forecast_eval_loop import register_eval_pending_after_save
+
+        register_eval_pending_after_save(forecast)
+    except Exception:
+        pass
     return path
 
 
