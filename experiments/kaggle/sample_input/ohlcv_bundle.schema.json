@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "kronos_ohlcv_bundle",
+  "type": "object",
+  "required": ["version", "lookback", "trading_days", "symbols"],
+  "properties": {
+    "version": { "const": 1 },
+    "exported_at": { "type": "string" },
+    "lookback": { "type": "integer", "minimum": 30 },
+    "inference_sample_count": { "type": "integer", "minimum": 1 },
+    "trading_days": {
+      "type": "array",
+      "items": { "type": "string", "format": "date" }
+    },
+    "symbols": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["ohlcv"],
+        "properties": {
+          "name": { "type": "string" },
+          "role": { "enum": ["holding", "watchlist"] },
+          "base_price": { "type": "number" },
+          "ohlcv": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["ts", "open", "high", "low", "close", "volume", "amount"],
+              "properties": {
+                "ts": { "type": "string" },
+                "open": { "type": "number" },
+                "high": { "type": "number" },
+                "low": { "type": "number" },
+                "close": { "type": "number" },
+                "volume": { "type": "number" },
+                "amount": { "type": "number" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
