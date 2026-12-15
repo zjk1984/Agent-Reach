@@ -394,8 +394,6 @@
     "intraday_block_on_audit_fail": false,
     "min_quote_coverage_pct": 0.8,
     "quote_coverage_mode": "block",
-    "min_technicals_coverage_pct": 0.5,
-    "technicals_coverage_mode": "warn",
     "required_doctor_channels": ["web", "xueqiu"],
     "harness_evolve": true
   },
@@ -648,10 +646,7 @@
 
   "quote_fetch": {
     "sources": ["eastmoney", "xueqiu", "akshare"],
-    "max_retries": 2,
-    "d1_empty_retry": true,
-    "d1_retry_max_attempts": 3,
-    "d1_retry_delays": [15, 20, 30]
+    "max_retries": 2
   },
 
   "feishu": {
@@ -1000,7 +995,7 @@
   "hot_news": {
     "enabled": true,
     "platforms": ["60s", "weibo", "zhihu", "it-news"],
-    "base_urls": ["https://60s.viki.moe", "http://127.0.0.1:8787"],
+    "base_urls": ["http://127.0.0.1:8787", "https://60s.viki.moe"],
     "cache_ttl_seconds": 600,
     "timeout_seconds": 12,
     "limit_per_platform": 20,
@@ -1229,10 +1224,6 @@
       "strong_day_pct": 2.0,
       "strong_verdict_boost": 1.5,
       "consecutive_strong_boost": 0.5
-    },
-    "sector_diversification": {
-      "enabled": true,
-      "max_per_sector": 2
     },
     "potential_score": {
       "enabled": true,
@@ -1481,12 +1472,6 @@
   },
 
   "rejected_strategies": {
-    "whatif_weekly_only": {
-      "enabled": false,
-      "auto_weekday": true,
-      "saturday_full": true,
-      "skip_close_rejected_harness": true
-    },
     "harness_evolve": true,
     "weekly_refresh": true,
     "active_week_only": true,

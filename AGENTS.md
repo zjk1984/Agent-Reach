@@ -37,14 +37,9 @@ Non-obvious environment notes:
 - **Ops quote probe (06:55 CST, AR-34):** after precheck run `bash scripts/ops-quote-probe.sh`
  (small holdings+watchlist D1 pull; stale/missing → **WARN** + optional Feishu, **exit 0**;
  manifest `runs/YYYY-MM-DD/quote_probe_*.json`; settings `ops.quote_probe`).
-- **AR-7 backlog（repo 镜像）：** `docs/project-optimization-backlog.md`（勾选与 `main` 同步；摘录见 `docs/validation-roadmap.md`）。
-- **Quant PM weekly digest (09:30 CST Sat, AR-59):** after the Saturday `weekly` job (`30 8 * * 6`
-  from `daily-run schedule install`, ~08:30), run `bash scripts/ops-quant-digest-cron.sh`
-  (or `python3 -m agent_reach.cli daily-run ops quant-digest -o ~/.agent-reach/daily_run/reports/quant-digest-latest.md --push`)
+- **Quant PM weekly digest** (no user input): after the Saturday `weekly` job (~08:30), schedule
+  `30 9 * * 6 … python3 -m agent_reach.cli daily-run ops quant-digest -o ~/.agent-reach/daily_run/reports/quant-digest-latest.md --push`
   for a single Feishu summary card plus local markdown (distinct from the multi-card weekly close push).
-  Cron: `CRON_TZ=Asia/Shanghai` + `30 9 * * 6 …/scripts/ops-quant-digest-cron.sh` (UTC equiv.
-  `30 1 * * 6`). Logs: `~/.agent-reach/daily_run/logs/quant-digest-YYYY-MM-DD.log`. Output:
-  `~/.agent-reach/daily_run/reports/quant-digest-latest.md` (override `QUANT_DIGEST_OUTPUT`).
 - **SQLite weekly backup (AR-44, validation P2#9):** Saturday ~10:00 CST run `bash scripts/ops-weekly-backup-cron.sh`
   (or `python3 -m agent_reach.cli daily-run ops weekly-backup`). Copies `daily_run.db` via SQLite backup API plus
   `portfolio.json` / snapshot paths; writes `~/.agent-reach/daily_run/backups/weekly/YYYY-MM-DD/manifest.json` with
@@ -61,7 +56,7 @@ Non-obvious environment notes:
   [60s](https://github.com/vikiboss/60s). Auto-deploy (native, no Docker):
   `python3 -m agent_reach.cli daily-run hot-news install` — requires Node.js 22.6+, git, npm.
   Optional Docker: `--mode docker`. Configure `hot_news.base_urls` in settings (default
-  `https://60s.viki.moe` then optional local `http://127.0.0.1:8787`).
+  `http://127.0.0.1:8787` then `https://60s.viki.moe`).
 - **Kronos (Sunday forecast blend + close-day technical)**: `kronos.enabled=true` in
   `~/.agent-reach/daily_run_settings.json` (this machine's user override, not the repo default,
   which stays `false`) with `tokenizer_model`/`predictor_model` pointing at **local ModelScope**

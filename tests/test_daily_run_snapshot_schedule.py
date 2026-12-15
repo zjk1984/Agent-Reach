@@ -597,11 +597,8 @@ class TestMorningCatchup:
         need, _reason = morning_manifest_needs_catchup(
             {
                 "payload": {
-                    "job": "morning",
-                    "result": {
-                        "evaluation": {"audit": {"passed": True}, "report": {}},
-                        "snapshot": {"quote_fetch": {"coverage_pct": 95.0}},
-                    },
+                    "evaluation": {"audit": {"passed": True}, "report": {}},
+                    "snapshot": {"quote_fetch": {"coverage_pct": 95.0}},
                 }
             }
         )
@@ -617,10 +614,7 @@ class TestMorningCatchup:
         from agent_reach.daily_run.morning_catchup import needs_morning_catchup
 
         mock_primary.return_value = {
-            "payload": {
-                "job": "morning",
-                "result": {"evaluation": {"audit": {"passed": False}}},
-            },
+            "payload": {"evaluation": {"audit": {"passed": False}}},
         }
         sh = ZoneInfo("Asia/Shanghai")
         ok, reason = needs_morning_catchup(now=datetime(2026, 8, 24, 8, 5, tzinfo=sh))

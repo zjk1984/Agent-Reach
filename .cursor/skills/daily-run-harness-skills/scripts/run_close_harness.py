@@ -18,15 +18,7 @@ import json
 import sys
 from pathlib import Path
 
-def _repo_root() -> Path:
-    start = Path(__file__).resolve()
-    for parent in start.parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "agent_reach").is_dir():
-            return parent
-    return start.parents[5]
-
-
-_REPO = _repo_root()
+_REPO = Path(__file__).resolve().parents[4]
 if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
