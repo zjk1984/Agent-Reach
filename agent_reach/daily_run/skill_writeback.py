@@ -84,28 +84,23 @@ def resolve_skill_patch_targets(settings: Optional[dict[str, Any]] = None) -> li
     return [p for p in _installed_skill_candidates() if p.exists()]
 
 
-def cursor_agent_skills_repo_dir() -> Path:
-    """Canonical Cursor agent skills shipped under ``agent_reach/skill/cursor/`` (AR-53)."""
-    return _repo_root() / "agent_reach" / "skill" / "cursor"
-
-
 def resolve_cursor_agent_skill_sources() -> list[Path]:
     """Repo Cursor agent skill manuals (harness / code-walk)."""
-    root = cursor_agent_skills_repo_dir()
+    root = _repo_root()
     sources: list[Path] = []
-    for name in (
-        "daily-run-harness-skills",
-        "daily-run-code-walk",
-        "daily-run-pnl-overview",
+    for rel in (
+        ".cursor/skills/daily-run-harness-skills/SKILL.md",
+        ".cursor/skills/daily-run-code-walk/SKILL.md",
+        ".cursor/skills/daily-run-pnl-overview/SKILL.md",
     ):
-        path = root / name / "SKILL.md"
+        path = root / rel
         if path.is_file():
             sources.append(path)
     return sources
 
 
 def sync_cursor_agent_skills_to_local() -> list[str]:
-    """Copy canonical ``agent_reach/skill/cursor/daily-run-*`` manuals (+ scripts/references) to ~/.cursor/skills/.
+    """Copy repo .cursor/skills/daily-run-* manuals (+ scripts/references) to ~/.cursor/skills/.
 
     Skill bodies instruct agents to run e.g. ``scripts/run_close_harness.py`` or
     read ``references/*.md`` relative to the skill dir. Only mirroring SKILL.md
