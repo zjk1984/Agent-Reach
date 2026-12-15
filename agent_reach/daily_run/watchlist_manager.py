@@ -97,6 +97,137 @@ def close_weak_rotation_max(settings: dict[str, Any]) -> int:
     return max(0, int(watchlist_settings(settings).get("close_weak_rotation_max", 1)))
 
 
+_SECTOR_DIV_DEFAULTS: dict[str, Any] = {"enabled": True, "max_per_sector": 2}
+
+
+def watchlist_sector_diversification_cfg(settings: dict[str, Any]) -> dict[str, Any]:
+    block = dict(watchlist_settings(settings).get("sector_diversification") or {})
+    out = {**_SECTOR_DIV_DEFAULTS, **block}
+    out["enabled"] = block.get("enabled", out.get("enabled", True)) is not False
+    out["max_per_sector"] = max(1, int(out.get("max_per_sector", 2)))
+    return out
+
+
+def watchlist_sector_diversification_enabled(settings: dict[str, Any]) -> bool:
+    return bool(watchlist_sector_diversification_cfg(settings).get("enabled", True))
+
+
+def _watchlist_entry_sector(
+    w: dict[str, Any],
+    settings: dict[str, Any],
+    enriched: Optional[dict[str, dict[str, Any]]] = None,
+) -> str:
+    code = _normalize_code(str(w.get("code", "")))
+    sector = str(w.get("sector") or "").strip()
+    if sector and sector not in ("综合", "未分类"):
+        return sector
+    if enriched and code in enriched:
+        row = enriched[code]
+        sector = str(row.get("sector") or row.get("industry") or "").strip()
+        if sector and sector not in ("综合", "未分类"):
+            return sector
+    return _sector_for_candidate(w, settings)
+
+
+def _watchlist_sector_counts(
+    pf: dict[str, Any],
+    settings: dict[str, Any],
+    *,
+    held_codes: set[str],
+    enriched: Optional[dict[str, dict[str, Any]]] = None,
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for w in pf.get("watchlist") or []:
+        code = _normalize_code(str(w.get("code", "")))
+        if not code or code in held_codes:
+            continue
+        sector = _watchlist_entry_sector(w, settings, enriched)
+        if sector in ("", "综合", "未分类"):
+            continue
+        counts[sector] = counts.get(sector, 0) + 1
+    return counts
+
+
+def _watchlist_sector_at_cap(
+    pf: dict[str, Any],
+    sector: str,
+    settings: dict[str, Any],
+    *,
+    held_codes: set[str],
+    enriched: Optional[dict[str, dict[str, Any]]] = None,
+) -> bool:
+    if not watchlist_sector_diversification_enabled(settings):
+        return False
+    sector = str(sector or "").strip()
+    if not sector or sector in ("综合", "未分类"):
+        return False
+    max_per = int(watchlist_sector_diversification_cfg(settings)["max_per_sector"])
+    counts = _watchlist_sector_counts(pf, settings, held_codes=held_codes, enriched=enriched)
+    return counts.get(sector, 0) >= max_per
+
+
+def _enforce_watchlist_sector_diversification(
+    pf: dict[str, Any],
+    settings: dict[str, Any],
+    enriched: dict[str, dict[str, Any]],
+    changes: list[WatchlistChange],
+    *,
+    held_codes: set[str],
+    base_mss: float,
+    snapshot: Optional[dict[str, Any]] = None,
+) -> None:
+    """Evict lowest-potential names when a sector exceeds max_per_sector."""
+    if not watchlist_sector_diversification_enabled(settings):
+        return
+    max_per = int(watchlist_sector_diversification_cfg(settings)["max_per_sector"])
+    reason = f"板块分散上限（单板块≤{max_per}），移出低分观察标的"
+
+    while True:
+        counts = _watchlist_sector_counts(pf, settings, held_codes=held_codes, enriched=enriched)
+        over_sectors = [s for s, c in counts.items() if c > max_per]
+        if not over_sectors:
+            break
+        sector = max(over_sectors, key=lambda s: counts[s])
+        candidates = [
+            w
+            for w in pf.get("watchlist") or []
+            if _normalize_code(str(w.get("code", ""))) not in held_codes
+            and _watchlist_entry_sector(w, settings, enriched) == sector
+        ]
+        if not candidates:
+            break
+        scored = [
+            (
+                _watchlist_entry_potential_score(
+                    {**w, **enriched.get(_normalize_code(str(w.get("code", ""))), {})},
+                    enriched=enriched,
+                    settings=settings,
+                    base_mss=base_mss,
+                    snapshot=snapshot,
+                ),
+                w,
+            )
+            for w in candidates
+        ]
+        scored.sort(key=lambda x: x[0])
+        _score, weakest = scored[0]
+        code = _normalize_code(str(weakest.get("code", "")))
+        pf["watchlist"] = [
+            row
+            for row in pf.get("watchlist") or []
+            if _normalize_code(str(row.get("code", ""))) != code
+        ]
+        changes.append(
+            WatchlistChange(
+                "remove",
+                code,
+                str(weakest.get("name", code)),
+                reason,
+                sector=sector,
+            )
+        )
+
+
 def max_watchlist_size(settings: dict[str, Any], portfolio: Optional[dict[str, Any]] = None) -> int:
     """Max non-held watchlist entries (capped by portfolio total symbol limit)."""
     cap = watchlist_max_size(settings)
@@ -532,6 +663,16 @@ def adjust_watchlist(
             base_mss=base_mss,
             pnl_overview=pnl_overview,
         )
+
+    _enforce_watchlist_sector_diversification(
+        pf,
+        settings,
+        enriched,
+        changes,
+        held_codes=held_codes,
+        base_mss=base_mss,
+        snapshot=snapshot,
+    )
 
     if phase == "close" and wl_cfg.get("close_reorder_by_performance", True):
         reordered = _sort_watchlist_by_performance(pf["watchlist"], enriched)
@@ -1215,6 +1356,15 @@ def _add_candidates(
         )
         if not affordable:
             continue
+        sector = _sector_for_candidate(cand, settings)
+        if _watchlist_sector_at_cap(
+            pf,
+            sector,
+            settings,
+            held_codes=held_codes,
+            enriched=enriched,
+        ):
+            continue
         entry = _watchlist_entry_from_candidate(
             cand,
             settings=settings,
@@ -1251,6 +1401,12 @@ def _watchlist_entry_potential_score(
 
     code = _normalize_code(str(w.get("code", "")))
     merged = {**w, **enriched.get(code, {})}
+    stored = merged.get("potential_score")
+    if stored is not None:
+        try:
+            return float(stored)
+        except (TypeError, ValueError):
+            pass
     if watchlist_potential_enabled(settings):
         return candidate_potential_sort_key(
             merged,

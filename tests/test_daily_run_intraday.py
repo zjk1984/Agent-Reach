@@ -816,6 +816,37 @@ class TestFeishuP0Simplification:
         assert "实时大屏" not in md
         assert "**Lookback 加权拆解：**" in md
 
+    def test_scan_markdown_watchlist_potential_one_line(self):
+        from agent_reach.daily_run.intraday import render_intraday_scan_markdown
+
+        settings = load_settings()
+        settings.setdefault("watchlist", {})
+        settings["watchlist"].setdefault("potential_score", {})["enabled"] = True
+        enriched = {
+            "portfolio": {
+                "watchlist": [
+                    {
+                        "code": "603986",
+                        "name": "兆易创新",
+                        "potential_score": 71.0,
+                        "potential_reason": "20日偏低",
+                    }
+                ]
+            }
+        }
+        md = render_intraday_scan_markdown(
+            scan={"scan_id": "S1", "mss_final": 60, "verdict": "可做", "code": "603986"},
+            lookback_mss=58.0,
+            lookback_detail=[],
+            trend="flat",
+            report={"code": "603986"},
+            settings=settings,
+            enriched=enriched,
+        )
+        assert "**观察池潜力：**" in md
+        assert "兆易" in md
+        assert "\n- **" not in md
+
     def test_audit_only_trade_skips_lookback_weight_table(self):
         from agent_reach.daily_run.intraday import TradeDecision, render_intraday_trade_markdown
 
