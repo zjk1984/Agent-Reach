@@ -90,7 +90,7 @@ ${PY} -m agent_reach.cli doctor --json
 | 盘中 intraday | 仅刷新 quotes（`snapshot.intraday_enrich_level=quotes`），复用日缓存 macro/technicals |
 | doctor | 日缓存 4h（`schedule.doctor_cache`），weekly/forecast 跳过 |
 | Exa 收盘调研 | TTL 86400s（`exa_cache`），同 query 不重复搜 |
-| 60s 热点 | 本地 8787 优先，fallback `https://60s.viki.moe` |
+| 60s 热点 | 公网 `https://60s.viki.moe` 优先，可选本地 8787 fallback |
 | 周六 weekly | 写回经验 + 执行清单 + settings + 同步 skill + skill 审视（门禁未通过则阻断周报推送） |
 | Berkshire lite | news-pulse 仅早盘/午盘/收盘/周六/周日；盘中关闭。收盘另有 earnings-team / report_audit；周六 industry-funnel |
 
