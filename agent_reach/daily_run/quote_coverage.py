@@ -1,5 +1,5 @@
 # -*- coding: utf-8
-"""Portfolio-level quote coverage and quote-fetch meta enrichment."""
+"""Portfolio-level D1 quote + D4 technicals coverage (decoupled health scoring)."""
 
 from __future__ import annotations
 
@@ -70,6 +70,7 @@ def mark_price_from_row(
 
 
 def symbol_has_live_quote(row: dict[str, Any], enriched: dict[str, dict[str, Any]]) -> bool:
+    """D1 live mark — ma20 / AKShare hist absence must not affect this."""
     code = normalize_code(str(row.get("code") or ""))
     merged = {**row, **enriched.get(code, {})}
     price = merged.get("price")
@@ -86,6 +87,125 @@ def symbol_has_live_quote(row: dict[str, Any], enriched: dict[str, dict[str, Any
     if merged.get("change_pct") is not None:
         return True
     return True
+
+
+def _min_technicals_coverage_pct(settings: Optional[dict[str, Any]]) -> float:
+    audit = data_audit_cfg(settings or {})
+    raw = audit.get("min_technicals_coverage_pct")
+    if raw is None:
+        return 0.5
+    return float(raw)
+
+
+def symbol_has_technicals(row: dict[str, Any], enriched: dict[str, dict[str, Any]]) -> bool:
+    """D4 technicals — akshare hist failure can still pass via xueqiu / portfolio fallback."""
+    code = normalize_code(str(row.get("code") or ""))
+    merged = {**row, **enriched.get(code, {})}
+    ma20 = merged.get("ma20")
+    if ma20 is None:
+        return False
+    try:
+        return float(ma20) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def portfolio_technicals_coverage(
+    portfolio: dict[str, Any],
+    enriched: Optional[dict[str, dict[str, Any]]] = None,
+    *,
+    settings: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """Coverage over merged holdings + watchlist for ma20 / D4 (independent of D1 quote coverage)."""
+    pf = portfolio or {}
+    enriched = enriched if enriched is not None else build_enriched_symbols({"portfolio": pf})
+    rows = _merged_portfolio_rows(pf)
+    threshold_pct = round(_min_technicals_coverage_pct(settings) * 100, 1)
+    if not rows:
+        return {
+            "symbol_count": 0,
+            "technicals_count": 0,
+            "coverage_pct": 100.0,
+            "missing_codes": [],
+            "below_threshold": False,
+            "threshold_pct": threshold_pct,
+        }
+
+    missing: list[str] = []
+    hit = 0
+    for row in rows:
+        code = normalize_code(str(row.get("code") or ""))
+        if symbol_has_technicals(row, enriched):
+            hit += 1
+        else:
+            missing.append(code)
+
+    total = len(rows)
+    pct = round(hit / total * 100, 1)
+    return {
+        "symbol_count": total,
+        "technicals_count": hit,
+        "coverage_pct": pct,
+        "missing_codes": missing,
+        "below_threshold": pct < threshold_pct,
+        "threshold_pct": threshold_pct,
+    }
+
+
+def portfolio_technicals_coverage_for_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    settings: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    pf = portfolio_from_snapshot(snapshot)
+    enriched = build_enriched_symbols(snapshot, settings=settings)
+    return portfolio_technicals_coverage(pf, enriched, settings=settings)
+
+
+def portfolio_coverage_health(
+    snapshot: dict[str, Any],
+    *,
+    settings: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """Split D1 quote vs D4 technicals; only quote gates blocking audit."""
+    quote = portfolio_quote_coverage_for_snapshot(snapshot, settings=settings)
+    technicals = portfolio_technicals_coverage_for_snapshot(snapshot, settings=settings)
+    return {
+        "quote": quote,
+        "technicals": technicals,
+        "quote_healthy": not quote.get("below_threshold"),
+        "technicals_healthy": not technicals.get("below_threshold"),
+        "blocking_ok": not quote.get("below_threshold"),
+    }
+
+
+def build_technicals_fetch_meta(
+    snapshot: dict[str, Any],
+    *,
+    akshare_errors: Optional[dict[str, str]] = None,
+    settings: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """D4 manifest meta — akshare hist failures stay off quote_fetch.errors."""
+    cov = portfolio_technicals_coverage_for_snapshot(snapshot, settings=settings)
+    enriched = build_enriched_symbols(snapshot, settings=settings)
+    sources_used: list[str] = []
+    for row in enriched.values():
+        src = str(row.get("technicals_source") or "").strip()
+        if src and src not in sources_used:
+            sources_used.append(src)
+    errors = dict(akshare_errors or {})
+    meta: dict[str, Any] = {
+        "sources_used": sources_used,
+        "coverage_pct": cov.get("coverage_pct"),
+        "portfolio_coverage_pct": cov.get("coverage_pct"),
+        "portfolio_missing_codes": list(cov.get("missing_codes") or []),
+        "below_threshold": cov.get("below_threshold"),
+        "errors": errors,
+        "akshare_failed_codes": sorted(errors.keys()),
+    }
+    if errors:
+        meta["akshare_degraded"] = True
+    return meta
 
 
 def portfolio_quote_coverage(
@@ -168,6 +288,25 @@ def enrich_quote_fetch_meta(
     if fallback_codes:
         out["fallback_codes"] = list(dict.fromkeys(fallback_codes))
     return out
+
+
+def format_portfolio_technicals_coverage_warning(coverage: dict[str, Any]) -> Optional[str]:
+    if not coverage or int(coverage.get("symbol_count") or 0) <= 0:
+        return None
+    pct = float(coverage.get("coverage_pct") or 0)
+    hit = int(coverage.get("technicals_count") or 0)
+    total = int(coverage.get("symbol_count") or 0)
+    threshold = float(coverage.get("threshold_pct") or 50)
+    line = f"**技术面覆盖：** {hit}/{total}（{pct:.1f}%）"
+    if coverage.get("below_threshold"):
+        line += f"，低于阈值 {threshold:.0f}% ⚠️"
+    missing = coverage.get("missing_codes") or []
+    if missing and coverage.get("below_threshold"):
+        sample = ", ".join(missing[:5])
+        if len(missing) > 5:
+            sample += f" 等{len(missing)}只"
+        line += f"（缺 ma20：{sample}）"
+    return line
 
 
 def format_portfolio_quote_coverage_warning(coverage: dict[str, Any]) -> Optional[str]:
