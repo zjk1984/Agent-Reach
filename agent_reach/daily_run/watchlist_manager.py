@@ -201,6 +201,52 @@ def watchlist_removal_allowed_below_min(reason: str) -> bool:
     return any(fragment in text for fragment in _WATCHLIST_EXPLICIT_BELOW_MIN_FRAGMENTS)
 
 
+def watchlist_held_codes(portfolio: dict[str, Any]) -> set[str]:
+    return {
+        _normalize_code(str(h.get("code", "")))
+        for h in portfolio.get("holdings") or []
+        if h.get("code")
+    }
+
+
+def watchlist_floor_metrics(
+    portfolio: dict[str, Any],
+    settings: dict[str, Any],
+) -> dict[str, Any]:
+    """Non-held watchlist count vs effective min_size (post-adjust observability)."""
+    held = watchlist_held_codes(portfolio)
+    target_min = effective_watchlist_min(settings, portfolio)
+    non_held = _watchlist_only_count(portfolio, held)
+    below_min = target_min > 0 and non_held < target_min
+    return {
+        "watchlist_non_held_count": non_held,
+        "watchlist_min_target": target_min,
+        "watchlist_below_min": below_min,
+    }
+
+
+def watchlist_floor_executive_anomaly(
+    metrics: dict[str, Any],
+    *,
+    adjust_applied: Optional[bool] = None,
+    summary_status: Optional[str] = None,
+) -> Optional[str]:
+    if not metrics.get("watchlist_below_min"):
+        return None
+    non_held = int(metrics.get("watchlist_non_held_count") or 0)
+    target = int(metrics.get("watchlist_min_target") or 0)
+    if target <= 0:
+        return None
+    status = str(summary_status or "").strip().lower()
+    if status == "partial" or adjust_applied is True:
+        tail = "补池后仍不足"
+    elif status == "warn" or adjust_applied is False:
+        tail = "未补足"
+    else:
+        tail = "低于下限"
+    return f"观察池 {non_held}/{target}（min_size {tail}）"
+
+
 def _can_remove_watchlist_entry(
     pf: dict[str, Any],
     held_codes: set[str],
@@ -229,6 +275,8 @@ def watchlist_adjust_manifest_summary(
     *,
     enabled: bool = True,
     error: Optional[str] = None,
+    portfolio: Optional[dict[str, Any]] = None,
+    settings: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     if error:
         msg = str(error).strip()[:500] or "观察池调整失败"
@@ -257,13 +305,21 @@ def watchlist_adjust_manifest_summary(
         }
     applied = bool(result.applied)
     status = "applied" if applied else "unchanged"
-    return {
+    out: dict[str, Any] = {
         "status": status,
         "applied": applied,
         "change_count": len(result.changes),
         "message": str(result.message or ""),
         "changes": [c.to_dict() for c in result.changes],
     }
+    if result.unchanged_reasons:
+        out["unchanged_reasons"] = list(result.unchanged_reasons)
+    pf = portfolio if portfolio is not None else (result.portfolio or None)
+    if settings is not None and pf:
+        out.update(watchlist_floor_metrics(pf, settings))
+        if out.get("watchlist_below_min"):
+            out["status"] = "partial" if applied else "warn"
+    return out
 
 
 def adjust_watchlist(
