@@ -1023,7 +1023,17 @@
   "mss_forecast": {
     "simulations": 200,
     "mainline_rotation_enabled": true,
-    "mainline_rotation_spread_bonus": 2.0
+    "mainline_rotation_spread_bonus": 2.0,
+    "spread_optimize_harness": {
+      "enabled": false,
+      "harness_evolve": true,
+      "min_replay_days": 2,
+      "min_hit_improvement_pp": 5.0,
+      "vol_hint_default": 1.0,
+      "base_spread_grid": [6, 8, 10, 12, 14],
+      "vol_multiplier_grid": [4, 6, 8, 10],
+      "index_max_weeks": 26
+    }
   },
 
   "schedule": {
@@ -1630,6 +1640,20 @@
     "briefing_limit": 3,
     "inject_in_experience_card": true,
     "close_plans_on_morning": true,
+    "close_subset": {
+      "enabled": false,
+      "auto_weekday": true,
+      "saturday_full": true,
+      "skip_close_layer_b": true,
+      "weekday_steps": [
+        "verify",
+        "data_audit",
+        "pnl_overview",
+        "pnl_target",
+        "watchlist_adjust",
+        "close_layer_a"
+      ]
+    },
     "push_summary_on_close": true,
     "push_summary_on_weekly": true,
     "push_summary_on_forecast": true,
@@ -1724,6 +1748,7 @@
       "pnl_overview": true,
       "hyperopt_lite": true,
       "kronos_calibrate": true,
+      "mss_spread_optimize": true,
       "drift_trigger": true
       }
     },
@@ -1767,6 +1792,7 @@
       "industry_funnel": true,
       "hyperopt_lite": true,
       "kronos_calibrate": true,
+      "mss_spread_optimize": true,
       "drift_trigger": true
     },
     "llm_refine": {

@@ -25,6 +25,7 @@ class WeeklyHarnessSkillsReport:
     industry_funnel: dict[str, Any] = field(default_factory=dict)
     hyperopt_lite: dict[str, Any] = field(default_factory=dict)
     kronos_calibrate: dict[str, Any] = field(default_factory=dict)
+    mss_spread_optimize: dict[str, Any] = field(default_factory=dict)
     drift_trigger: dict[str, Any] = field(default_factory=dict)
     weekly_layer_a: dict[str, Any] = field(default_factory=dict)
     effective_overlay: dict[str, Any] = field(default_factory=dict)
@@ -43,6 +44,8 @@ class WeeklyHarnessSkillsReport:
             "intraday_sell": self.intraday_sell,
             "industry_funnel": self.industry_funnel,
             "hyperopt_lite": self.hyperopt_lite,
+            "kronos_calibrate": self.kronos_calibrate,
+            "mss_spread_optimize": self.mss_spread_optimize,
             "drift_trigger": self.drift_trigger,
             "weekly_layer_a": self.weekly_layer_a,
             "effective_overlay": self.effective_overlay,
@@ -62,6 +65,7 @@ class WeeklyHarnessSkillsReport:
                     self.industry_funnel,
                     self.hyperopt_lite,
                     self.kronos_calibrate,
+                    self.mss_spread_optimize,
                     self.drift_trigger,
                     self.weekly_layer_a,
                 )
@@ -160,6 +164,13 @@ def run_weekly_harness_refinements(
             "skipped": True,
             "reason": "harness_lightweight: kronos_calibrate deferred to Saturday grid",
         }
+
+    if _job_enabled(harness_cfg, "mss_spread_optimize"):
+        from agent_reach.daily_run.mss_spread_optimize_harness import (
+            apply_mss_spread_optimize_from_weekly_report,
+        )
+
+        out.mss_spread_optimize = apply_mss_spread_optimize_from_weekly_report(report, settings=cfg)
 
     if _job_enabled(harness_cfg, "drift_trigger"):
         from agent_reach.daily_run.drift_trigger_harness import apply_drift_trigger_harness_refinement

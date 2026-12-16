@@ -99,7 +99,14 @@ def generate_close_improvements(
 
     _improve_mss(out, baseline, current, verify, curve, thresholds, settings)
     _improve_portfolio(out, current, verify, trades or [], portfolio_cfg, thresholds, settings)
-    _improve_watchlist(out, current, watchlist_adjust, watchlist_cfg, portfolio_cfg)
+    _improve_watchlist(
+        out,
+        current,
+        watchlist_adjust,
+        watchlist_cfg,
+        portfolio_cfg,
+        settings=settings,
+    )
     _improve_schedule(out, scans or [], trades or [], schedule_cfg, settings)
     _improve_forecast(out, forecast_review, settings)
     _improve_systemic_risk(out, current, settings)
@@ -330,6 +337,8 @@ def _improve_watchlist(
     watchlist_adjust: Optional[dict[str, Any]],
     watchlist_cfg: dict[str, Any],
     portfolio_cfg: dict[str, Any],
+    *,
+    settings: Optional[dict[str, Any]] = None,
 ) -> None:
     watchlist = current.get("watchlist") or []
     holdings = (current.get("portfolio") or {}).get("holdings") or []
@@ -360,14 +369,42 @@ def _improve_watchlist(
         )
     wl_min = int(watchlist_cfg.get("min_size", 5))
     wl_max = int(watchlist_cfg.get("max_size", 10))
-    if len(wl_only) < wl_min:
+    floor_below_min = False
+    if settings is not None:
+        from agent_reach.daily_run.watchlist_manager import watchlist_floor_metrics
+
+        floor = watchlist_floor_metrics(
+            {"holdings": holdings, "watchlist": watchlist},
+            settings,
+        )
+        wl_min = int(floor.get("watchlist_min_target") or wl_min)
+        floor_below_min = bool(floor.get("watchlist_below_min"))
+        if floor_below_min:
+            applied_flag = bool(watchlist_adjust.get("applied")) if watchlist_adjust else None
+            if applied_flag:
+                detail = "收盘已尝试补池仍有缺口；检查候选报价、affordable_lot 与 watchlist.candidates"
+                severity = "high"
+            else:
+                detail = (
+                    "观察池 adjust 未写入变更；检查 unchanged_reasons / 候选池"
+                    if watchlist_adjust
+                    else "收盘 adjust_watchlist 应补足候选；检查 watchlist.candidates 与热点匹配"
+                )
+                severity = "high"
+            out.add(
+                "watchlist",
+                severity,
+                f"观察池仅 {len(wl_only)} 只，低于下限 {wl_min}（min_size 防清空）",
+                detail,
+            )
+    elif len(wl_only) < wl_min:
         out.add(
             "watchlist",
             "medium",
             f"观察池仅 {len(wl_only)} 只，低于下限 {wl_min}",
             "收盘 adjust_watchlist 应补足候选；检查 watchlist.candidates 与热点匹配",
         )
-    elif len(wl_only) > wl_max:
+    if not floor_below_min and len(wl_only) > wl_max:
         out.add(
             "watchlist",
             "medium",
@@ -385,7 +422,7 @@ def _improve_watchlist(
             f"{names}；明日早盘可考虑移出并替换为当日调研热点",
         )
 
-    if watchlist_adjust and not watchlist_adjust.get("applied"):
+    if watchlist_adjust and not watchlist_adjust.get("applied") and not floor_below_min:
         out.add(
             "watchlist",
             "low",
