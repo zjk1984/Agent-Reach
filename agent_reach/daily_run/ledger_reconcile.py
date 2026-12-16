@@ -72,6 +72,28 @@ class CostMarkRow:
 
 
 @dataclass
+class WeeklyRealizedReconcile:
+    week_start: str
+    week_end: str
+    system_realized: float
+    ledger_fifo_realized: float
+    delta_cny: float
+    within_tolerance: bool
+    source: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "week_start": self.week_start,
+            "week_end": self.week_end,
+            "system_realized": self.system_realized,
+            "ledger_fifo_realized": self.ledger_fifo_realized,
+            "delta_cny": self.delta_cny,
+            "within_tolerance": self.within_tolerance,
+            "source": self.source,
+        }
+
+
+@dataclass
 class LedgerReconcileResult:
     as_of: str
     dry_run: bool
@@ -87,6 +109,9 @@ class LedgerReconcileResult:
     trade_cash_flow_total: float
     journal: dict[str, Any]
     cost_marks: list[CostMarkRow]
+    ledger_pnl_dual: dict[str, Any]
+    weekly_realized: Optional[WeeklyRealizedReconcile]
+    ledger_integrity: dict[str, Any]
     warnings: list[str]
     ok: bool
 
@@ -106,6 +131,9 @@ class LedgerReconcileResult:
             "trade_cash_flow_total": self.trade_cash_flow_total,
             "journal": self.journal,
             "cost_marks": [r.to_dict() for r in self.cost_marks],
+            "ledger_pnl_dual": dict(self.ledger_pnl_dual),
+            "weekly_realized": self.weekly_realized.to_dict() if self.weekly_realized else None,
+            "ledger_integrity": dict(self.ledger_integrity),
             "warnings": list(self.warnings),
             "ok": self.ok,
         }
@@ -167,8 +195,110 @@ def replay_holdings_from_ledger(
     return out
 
 
+def _ledger_reconcile_cfg(settings: Optional[dict[str, Any]]) -> dict[str, Any]:
+    return dict((settings or {}).get("ledger_reconcile") or {})
+
+
+def _weekly_realized_reconcile(
+    as_of: date,
+    *,
+    settings: Optional[dict[str, Any]] = None,
+    week_trades: Optional[list[dict[str, Any]]] = None,
+) -> Optional[WeeklyRealizedReconcile]:
+    from agent_reach.daily_run.weekly_report import _compute_realized_pnl, _load_trade_ledger_range, trading_week_range
+
+    cfg = _ledger_reconcile_cfg(settings)
+    if cfg.get("weekly_realized_enabled") is False:
+        return None
+
+    ws, we = trading_week_range(as_of, settings=settings)
+    trades = list(week_trades or [])
+    if not trades:
+        trades = _load_trade_ledger_range(ws, we)
+    else:
+        ws_s, we_s = ws.isoformat(), we.isoformat()
+        trades = [t for t in trades if ws_s <= str(t.get("at") or "")[:10] <= we_s]
+    if not trades:
+        return None
+    fifo = float(_compute_realized_pnl(trades))
+    system: Optional[float] = None
+    source = "weekly_card_fifo"
+    try:
+        from agent_reach.daily_run.weekly_report import build_weekly_report
+
+        report = build_weekly_report(week_end=we, settings=settings)
+        if report and getattr(report, "realized_pnl", None) is not None:
+            system = float(report.realized_pnl)
+            source = "weekly_card"
+    except Exception:
+        pass
+    if system is None:
+        try:
+            pf = load_portfolio()
+            if pf.get("realized_pnl") is not None:
+                system = float(pf["realized_pnl"])
+                source = "portfolio.realized_pnl"
+        except Exception:
+            pass
+    if system is None:
+        system = fifo
+        source = "ledger_only"
+    cfg = _ledger_reconcile_cfg(settings)
+    tol = float(cfg.get("pnl_tolerance_cny") or 1.0)
+    delta = round(system - fifo, 2)
+    return WeeklyRealizedReconcile(
+        week_start=ws.isoformat(),
+        week_end=we.isoformat(),
+        system_realized=round(system, 2),
+        ledger_fifo_realized=round(fifo, 2),
+        delta_cny=delta,
+        within_tolerance=abs(delta) <= tol,
+        source=source,
+    )
+
+
+def _parse_portfolio_seed_file(path: Path) -> tuple[list[dict[str, Any]], Optional[float]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    pf = data.get("portfolio") if isinstance(data.get("portfolio"), dict) else data
+    holdings = list(pf.get("holdings") or [])
+    cash = pf.get("cash")
+    cash_f = float(cash) if cash is not None else None
+    return holdings, cash_f
+
+
+def _filter_ledger_entries_for_reconcile(
+    entries: list[dict[str, Any]],
+    settings: Optional[dict[str, Any]] = None,
+) -> list[dict[str, Any]]:
+    """When set, only trades strictly after ``trades_effective_after`` apply on top of the seed book."""
+    after = str(_ledger_reconcile_cfg(settings).get("trades_effective_after") or "").strip()[:10]
+    if not after:
+        return entries
+    return [e for e in entries if str(e.get("at") or "")[:10] > after]
+
+
 def _load_seed_portfolio(settings: Optional[dict[str, Any]]) -> tuple[list[dict[str, Any]], str, Optional[float]]:
-    """Morning baseline holdings + cash for ledger cash reconcile."""
+    """Opening holdings + cash for ledger replay (seed book before incremental trades)."""
+    cfg = _ledger_reconcile_cfg(settings)
+    seed_path = cfg.get("seed_portfolio_path")
+    if seed_path:
+        p = Path(str(seed_path)).expanduser()
+        if p.is_file():
+            holdings, cash_f = _parse_portfolio_seed_file(p)
+            if holdings:
+                return holdings, str(p), cash_f
+
+    try:
+        from agent_reach.daily_run.workflows import _default_baseline_path
+
+        legacy = _default_baseline_path()
+        if legacy.is_file():
+            holdings, cash_f = _parse_portfolio_seed_file(legacy)
+            if holdings:
+                return holdings, f"{legacy}#portfolio", cash_f
+    except Exception:
+        pass
+
     try:
         from agent_reach.daily_run.workflows import load_morning_baseline
 
@@ -178,20 +308,9 @@ def _load_seed_portfolio(settings: Optional[dict[str, Any]]) -> tuple[list[dict[
         cash = pf.get("cash")
         cash_f = float(cash) if cash is not None else None
         if holdings:
-            return holdings, "last_morning.json", cash_f
+            return holdings, "morning_baseline_store", cash_f
     except Exception:
         pass
-
-    cfg = settings or {}
-    seed_path = cfg.get("ledger_reconcile", {}).get("seed_portfolio_path")
-    if seed_path:
-        p = Path(str(seed_path)).expanduser()
-        if p.is_file():
-            data = json.loads(p.read_text(encoding="utf-8"))
-            pf = data.get("portfolio") if isinstance(data.get("portfolio"), dict) else data
-            holdings = list(pf.get("holdings") or [])
-            cash = pf.get("cash")
-            return holdings, str(p), float(cash) if cash is not None else None
 
     return [], "none", None
 
@@ -354,7 +473,10 @@ def run_ledger_reconcile(
     portfolio = load_portfolio(path=pp) if pp.is_file() else {"holdings": []}
 
     seed_holdings, seed_source, seed_cash = _load_seed_portfolio(settings)
-    entries = load_ledger_entries(path=lp, end=day, settings=settings)
+    entries = _filter_ledger_entries_for_reconcile(
+        load_ledger_entries(path=lp, end=day, settings=settings),
+        settings=settings,
+    )
     opening = opening_costs_from_portfolio({"holdings": seed_holdings})
     ledger_holdings = replay_holdings_from_ledger(
         entries,
@@ -412,7 +534,35 @@ def run_ledger_reconcile(
     )
     warnings.extend(dual.flags)
 
-    ok = not mismatch and not any("现金偏差" in w for w in warnings) and bool(journal.get("passed"))
+    weekly_realized = _weekly_realized_reconcile(
+        day,
+        settings=settings,
+        week_trades=load_ledger_entries(path=lp, end=day, settings=settings),
+    )
+    if weekly_realized and not weekly_realized.within_tolerance:
+        warnings.append(
+            f"周已实现 FIFO 双读 Δ¥{weekly_realized.delta_cny:+,.2f} "
+            f"({weekly_realized.source} ¥{weekly_realized.system_realized:+,.2f} vs "
+            f"ledger ¥{weekly_realized.ledger_fifo_realized:+,.2f})"
+        )
+
+    from agent_reach.daily_run.ledger_integrity import scan_trade_ledger_integrity
+
+    integrity = scan_trade_ledger_integrity(lp, settings=settings)
+    if not integrity.ok:
+        warnings.append(f"ledger integrity: {integrity.anomaly_count} anomalies")
+        for kind in ("duplicate_trade_id", "duplicate_fill_fingerprint"):
+            if any(a.kind == kind for a in integrity.anomalies):
+                warnings.append(f"ledger integrity blocking: {kind}")
+
+    ok = (
+        not mismatch
+        and not any("现金偏差" in w for w in warnings)
+        and bool(journal.get("passed"))
+        and integrity.ok
+        and (weekly_realized is None or weekly_realized.within_tolerance)
+        and dual.within_tolerance
+    )
 
     return LedgerReconcileResult(
         as_of=day.isoformat(),
@@ -429,9 +579,93 @@ def run_ledger_reconcile(
         trade_cash_flow_total=trade_flow,
         journal=journal,
         cost_marks=cost_marks,
+        ledger_pnl_dual=dual.to_dict(),
+        weekly_realized=weekly_realized,
+        ledger_integrity=integrity.to_dict(),
         warnings=warnings,
         ok=ok,
     )
+
+
+def apply_portfolio_ledger_align(
+    *,
+    settings: Optional[dict[str, Any]] = None,
+    portfolio_path: Optional[Path] = None,
+    ledger_path: Optional[Path] = None,
+    as_of: Optional[date] = None,
+) -> dict[str, Any]:
+    """Rewrite portfolio holdings/cash to match seed book + filtered ledger FIFO replay."""
+    from agent_reach.daily_run.settings import load_settings
+
+    cfg = settings if settings is not None else load_settings()
+    day = as_of or today_shanghai()
+    lp = ledger_path or default_ledger_path()
+    pp = portfolio_path or default_portfolio_path()
+    pf = load_portfolio(path=pp) if pp.is_file() else {}
+
+    seed_holdings, seed_source, seed_cash = _load_seed_portfolio(cfg)
+    entries = _filter_ledger_entries_for_reconcile(
+        load_ledger_entries(path=lp, end=day, settings=cfg),
+        settings=cfg,
+    )
+    opening = opening_costs_from_portfolio({"holdings": seed_holdings})
+    ledger_holdings = replay_holdings_from_ledger(
+        entries,
+        seed_holdings=seed_holdings,
+        opening_costs=opening or None,
+    )
+    trade_flow = compute_trade_cash_flow(entries)
+
+    by_code: dict[str, dict[str, Any]] = {}
+    for h in pf.get("holdings") or []:
+        code = _normalize_code(str(h.get("code") or ""))
+        if code:
+            by_code[code] = dict(h)
+
+    new_holdings: list[dict[str, Any]] = []
+    for code in sorted(ledger_holdings):
+        rec = ledger_holdings[code]
+        shares = int(rec.get("shares") or 0)
+        if shares <= 0:
+            continue
+        avg_cost = rec.get("avg_cost")
+        old = by_code.get(code, {})
+        row = {k: v for k, v in old.items() if k not in ("shares", "cost", "price", "market_value")}
+        row["code"] = code
+        row["name"] = old.get("name") or code
+        row["shares"] = shares
+        if avg_cost is not None:
+            row["cost"] = avg_cost
+        new_holdings.append(row)
+
+    pf["holdings"] = new_holdings
+    if seed_cash is not None:
+        pf["cash"] = round(float(seed_cash) + trade_flow, 2)
+
+    backup: Optional[str] = None
+    if pp.is_file():
+        backup_path = pp.with_suffix(".json.bak-ledger-align")
+        backup_path.write_text(pp.read_text(encoding="utf-8"), encoding="utf-8")
+        backup = str(backup_path)
+    pp.parent.mkdir(parents=True, exist_ok=True)
+    pp.write_text(json.dumps(pf, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    result = run_ledger_reconcile(
+        as_of=day,
+        settings=cfg,
+        ledger_path=lp,
+        portfolio_path=pp,
+        dry_run=True,
+    )
+    return {
+        "ok": bool(result.ok),
+        "portfolio_path": str(pp),
+        "backup_path": backup,
+        "seed_source": seed_source,
+        "ledger_entries_applied": len(entries),
+        "trade_cash_flow": trade_flow,
+        "reconcile": result.to_dict(),
+    }
 
 
 def render_ledger_reconcile_markdown(result: LedgerReconcileResult | dict[str, Any]) -> str:
@@ -440,7 +674,7 @@ def render_ledger_reconcile_markdown(result: LedgerReconcileResult | dict[str, A
         "# Ledger ↔ Portfolio 对账（只读）",
         "",
         f"- **as_of:** {data.get('as_of')}",
-        f"- **mode:** {'dry-run' if data.get('dry_run') else 'apply（未实现写操作）'}",
+        f"- **mode:** {'dry-run' if data.get('dry_run') else 'apply'}",
         f"- **ledger:** `{data.get('ledger_path')}` ({data.get('ledger_entries')} 条)",
         f"- **portfolio:** `{data.get('portfolio_path')}`",
         f"- **seed:** {data.get('seed_source')} ({data.get('seed_holdings_count')} 持仓)",
@@ -491,6 +725,43 @@ def render_ledger_reconcile_markdown(result: LedgerReconcileResult | dict[str, A
             )
         lines.append("")
 
+    dual = data.get("ledger_pnl_dual") or {}
+    if dual and not dual.get("skipped"):
+        lines.extend(
+            [
+                "## PnL 双读（portfolio vs ledger FIFO）",
+                f"- 浮盈 Δ ¥{float(dual.get('unrealized_delta') or 0):+,.2f}",
+            ]
+        )
+        if dual.get("realized_delta") is not None:
+            lines.append(
+                f"- 已实现 Δ ¥{float(dual.get('realized_delta') or 0):+,.2f} "
+                f"(pf ¥{float(dual.get('realized_portfolio') or 0):+,.0f} vs "
+                f"ledger ¥{float(dual.get('realized_ledger') or 0):+,.0f})"
+            )
+        lines.append("")
+
+    weekly = data.get("weekly_realized")
+    if weekly:
+        lines.extend(
+            [
+                "## 周已实现（weekly_card / portfolio vs ledger FIFO）",
+                f"- week: {weekly.get('week_start')} ~ {weekly.get('week_end')}",
+                f"- source: {weekly.get('source')}",
+                f"- system: ¥{float(weekly.get('system_realized') or 0):+,.2f}",
+                f"- ledger FIFO: ¥{float(weekly.get('ledger_fifo_realized') or 0):+,.2f}",
+                f"- Δ: ¥{float(weekly.get('delta_cny') or 0):+,.2f}",
+                "",
+            ]
+        )
+
+    integrity = data.get("ledger_integrity") or {}
+    if integrity.get("anomaly_count"):
+        lines.append(f"## Ledger integrity ({integrity.get('anomaly_count')} anomalies)")
+        for a in (integrity.get("anomalies") or [])[:8]:
+            lines.append(f"- L{a.get('line_no')} {a.get('kind')}: {a.get('detail')}")
+        lines.append("")
+
     journal = data.get("journal") or {}
     j = journal.get("journal") or {}
     lines.extend(
@@ -509,3 +780,27 @@ def render_ledger_reconcile_markdown(result: LedgerReconcileResult | dict[str, A
         "_weekly 收盘=成本 展示问题已于 #133/#135 修复；本命令不重算历史 Feishu 卡片。_"
     )
     return "\n".join(lines)
+
+
+def ledger_reconcile_feishu_card(
+    result: LedgerReconcileResult | dict[str, Any],
+) -> tuple[str, str, str]:
+    data = result.to_dict() if isinstance(result, LedgerReconcileResult) else result
+    ok = bool(data.get("ok"))
+    title = "Ledger 对账 ✅" if ok else "Ledger 对账 ⚠️"
+    body_lines = [
+        f"as_of {data.get('as_of')} · {'OK' if ok else '差异'}",
+        f"流水 {data.get('ledger_entries')} 条 · seed {data.get('seed_source')}",
+    ]
+    for w in (data.get("warnings") or [])[:5]:
+        body_lines.append(f"• {w}")
+    dual = data.get("ledger_pnl_dual") or {}
+    if dual.get("realized_delta") is not None:
+        body_lines.append(f"已实现 Δ ¥{float(dual['realized_delta']):+,.2f}")
+    weekly = data.get("weekly_realized")
+    if weekly:
+        body_lines.append(
+            f"周已实现 Δ ¥{float(weekly.get('delta_cny') or 0):+,.2f} ({weekly.get('source')})"
+        )
+    tpl = "green" if ok else "orange"
+    return title, "\n".join(body_lines), tpl
