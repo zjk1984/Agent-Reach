@@ -257,6 +257,11 @@ def estimate_expected_return(
     return neutral
 
 
+def intraday_audit_verdict_warn_only(snapshot: dict[str, Any]) -> bool:
+    """True when audit fail must not set ``verdict.blocked`` (scan cards stay soft-fail)."""
+    return str(snapshot.get("report_type") or "").lower() == "intraday"
+
+
 def intraday_audit_block_reason(
     settings: dict[str, Any],
     report: dict[str, Any],
