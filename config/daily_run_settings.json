@@ -789,6 +789,11 @@
     "exa_news_research": true,
     "max_news_queries": 2,
     "close_review": true,
+    "eval_loop": {
+      "enabled": false,
+      "write_calibration_file": true,
+      "write_error_ledger": true
+    },
     "reuse_weekly_digest_exa": true,
     "xueqiu_cookie_alert_enabled": true,
     "xueqiu_cookie_max_age_days": 6,
