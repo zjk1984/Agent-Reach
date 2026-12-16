@@ -167,7 +167,70 @@ def enrich_quote_fetch_meta(
     out["fallback_sources"] = list(dict.fromkeys(fallback_sources + [s for s in per_code_sources.values() if s != primary]))
     if fallback_codes:
         out["fallback_codes"] = list(dict.fromkeys(fallback_codes))
+    if per_code_sources:
+        out["per_code_sources"] = per_code_sources
     return out
+
+
+def quote_primary_source(settings: Optional[dict[str, Any]] = None) -> str:
+    cfg = settings or {}
+    order = (cfg.get("quote_fetch") or {}).get("sources") or ["eastmoney", "xueqiu", "akshare"]
+    return str(order[0]) if order else "eastmoney"
+
+
+def row_quote_source(row: dict[str, Any]) -> str:
+    return str(row.get("quote_source") or row.get("source") or "").strip()
+
+
+def tag_snapshot_quote_fallbacks(
+    snapshot: dict[str, Any],
+    *,
+    settings: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """Per-row eastmoney_fallback when D1 primary is eastmoney but quote came elsewhere."""
+    quote_meta = dict(snapshot.get("quote_fetch") or {})
+    primary = str(quote_meta.get("primary_source") or quote_primary_source(settings))
+    has_eastmoney_fallback = False
+
+    def _tag_row(row: dict[str, Any]) -> None:
+        nonlocal has_eastmoney_fallback
+        src = row_quote_source(row)
+        if primary == "eastmoney" and src and src not in {"eastmoney", "cost_fallback"}:
+            row["eastmoney_fallback"] = True
+            has_eastmoney_fallback = True
+        else:
+            row.pop("eastmoney_fallback", None)
+
+    for row in (snapshot.get("portfolio") or {}).get("holdings") or []:
+        if isinstance(row, dict):
+            _tag_row(row)
+    for row in snapshot.get("watchlist") or []:
+        if isinstance(row, dict):
+            _tag_row(row)
+
+    if primary == "eastmoney":
+        snapshot["has_eastmoney_fallback"] = has_eastmoney_fallback
+    else:
+        snapshot.pop("has_eastmoney_fallback", None)
+
+    code = normalize_code(str(snapshot.get("code") or ""))
+    if code:
+        for block in (
+            (snapshot.get("portfolio") or {}).get("holdings") or [],
+            snapshot.get("watchlist") or [],
+        ):
+            for row in block:
+                if not isinstance(row, dict):
+                    continue
+                if normalize_code(str(row.get("code", ""))) == code:
+                    src = row_quote_source(row)
+                    if src:
+                        snapshot["quote_source"] = src
+                    break
+            else:
+                continue
+            break
+    return snapshot
 
 
 def format_portfolio_quote_coverage_warning(coverage: dict[str, Any]) -> Optional[str]:
