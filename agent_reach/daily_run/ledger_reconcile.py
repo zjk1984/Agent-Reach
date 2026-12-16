@@ -114,6 +114,7 @@ class LedgerReconcileResult:
     ledger_integrity: dict[str, Any]
     warnings: list[str]
     ok: bool
+    book_vs_market: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -136,6 +137,7 @@ class LedgerReconcileResult:
             "ledger_integrity": dict(self.ledger_integrity),
             "warnings": list(self.warnings),
             "ok": self.ok,
+            "book_vs_market": dict(self.book_vs_market or {}),
         }
 
 
@@ -564,6 +566,19 @@ def run_ledger_reconcile(
         and dual.within_tolerance
     )
 
+    from agent_reach.daily_run.market_value_stats import reconcile_book_vs_market
+    from agent_reach.daily_run.symbols import build_enriched_symbols
+
+    enriched = build_enriched_symbols({"portfolio": portfolio})
+    book_vs_market = reconcile_book_vs_market(portfolio, enriched)
+    gap = book_vs_market.get("book_vs_market_gap")
+    if gap is not None and abs(float(gap)) >= 1.0:
+        warnings.append(
+            f"账面 total vs 市值法差额 ¥{float(gap):+,.2f} "
+            f"(book ¥{float(book_vs_market.get('book_total_stored') or 0):,.2f} "
+            f"vs MTM ¥{float(book_vs_market.get('market_value_total') or 0):,.2f}，只报告不调账)"
+        )
+
     return LedgerReconcileResult(
         as_of=day.isoformat(),
         dry_run=dry_run,
@@ -584,6 +599,7 @@ def run_ledger_reconcile(
         ledger_integrity=integrity.to_dict(),
         warnings=warnings,
         ok=ok,
+        book_vs_market=book_vs_market,
     )
 
 
@@ -755,13 +771,24 @@ def render_ledger_reconcile_markdown(result: LedgerReconcileResult | dict[str, A
             ]
         )
 
+    bvm = data.get("book_vs_market") or {}
+    if bvm:
+        lines.extend(
+            [
+                "## 账面 total vs 市值法（只读）",
+                f"- 市值法 total: ¥{float(bvm.get('market_value_total') or 0):,.2f}",
+                f"- 账面 total（portfolio.json）: ¥{float(bvm.get('book_total_stored') or 0):,.2f}",
+                f"- 差额: ¥{float(bvm.get('book_vs_market_gap') or 0):+,.2f}",
+                "",
+            ]
+        )
+
     integrity = data.get("ledger_integrity") or {}
     if integrity.get("anomaly_count"):
         lines.append(f"## Ledger integrity ({integrity.get('anomaly_count')} anomalies)")
         for a in (integrity.get("anomalies") or [])[:8]:
             lines.append(f"- L{a.get('line_no')} {a.get('kind')}: {a.get('detail')}")
         lines.append("")
-
     journal = data.get("journal") or {}
     j = journal.get("journal") or {}
     lines.extend(
