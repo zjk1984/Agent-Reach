@@ -708,15 +708,9 @@ def _run_close_harness_layer_ab(
     harness_skills_report: Any = None,
     experience_harness: Optional[dict[str, Any]] = None,
     skip_layer_b: bool = False,
-    step_plan: Any = None,
 ) -> dict[str, Any]:
     from agent_reach.daily_run.close_harness_skills import run_close_layer_a_refinement
-    from agent_reach.daily_run.close_harness_subset import resolve_close_harness_step_plan, skipped_close_subset_step
     from agent_reach.daily_run.harness import refine_after_job_llm
-
-    plan = step_plan or resolve_close_harness_step_plan(settings, snapshot=enriched)
-    if not skip_layer_b and plan.skip_close_layer_b:
-        skip_layer_b = True
 
     curve_payload = curve.to_dict() if curve is not None and hasattr(curve, "to_dict") else curve
     close_evidence = {
@@ -727,14 +721,9 @@ def _run_close_harness_layer_ab(
         "name": enriched.get("name"),
         "portfolio_summary": portfolio_summary_obj.to_dict() if portfolio_summary_obj else None,
     }
-    layer_a = run_close_layer_a_refinement(close_evidence, settings=settings, step_plan=plan)
+    layer_a = run_close_layer_a_refinement(close_evidence, settings=settings)
     if skip_layer_b:
-        if plan.mode == "subset" and not plan.step_enabled("close_layer_b"):
-            layer_b = skipped_close_subset_step("close_layer_b", plan=plan)
-        else:
-            layer_b = {"skipped": True, "reason": "deferred"}
-    elif not plan.step_enabled("close_layer_b"):
-        layer_b = skipped_close_subset_step("close_layer_b", plan=plan)
+        layer_b: dict[str, Any] = {"skipped": True, "reason": "deferred"}
     else:
         layer_b = refine_after_job_llm("close", evidence=close_evidence, settings=settings)
     harness_result = {"layer_a": layer_a, "layer_b": layer_b}
@@ -1020,14 +1009,15 @@ def run_close(
     forecast_review_md = ""
     improvements_md = ""
     improvements = None
-    mss_for_review = enriched.get("mss_final")
-    if mss_for_review is None:
-        mss_for_review = verify_dict.get("current_mss")
     try:
         from agent_reach.daily_run.week_forecast_tracker import (
             render_forecast_review_markdown,
             review_active_forecast,
         )
+
+        mss_for_review = enriched.get("mss_final")
+        if mss_for_review is None:
+            mss_for_review = verify_dict.get("current_mss")
         forecast_review = review_active_forecast(
             enriched,
             settings=cfg,
@@ -1037,17 +1027,6 @@ def run_close(
             forecast_review_md = render_forecast_review_markdown(forecast_review)
     except Exception as exc:
         _workflow_harness_error(harness_errors, "forecast_review", exc)
-
-    try:
-        from agent_reach.daily_run.forecast_eval_loop import run_eval_loop_at_close
-
-        run_eval_loop_at_close(
-            enriched,
-            settings=cfg,
-            mss_actual=mss_for_review,
-        )
-    except Exception as exc:
-        _workflow_harness_error(harness_errors, "forecast_eval_loop", exc)
 
     xueqiu_hit_settle: dict[str, Any] = {}
     try:
@@ -1248,14 +1227,8 @@ def run_close(
 
     audit = run_data_audit(enriched, cfg)
     harness_skills_report = None
-    close_step_plan = None
     try:
         from agent_reach.daily_run.close_harness_skills import run_close_harness_refinements
-        from agent_reach.daily_run.close_harness_subset import resolve_close_harness_step_plan
-
-        close_step_plan = resolve_close_harness_step_plan(cfg, snapshot=enriched)
-        if not skip_harness_layer_b and close_step_plan.skip_close_layer_b:
-            skip_harness_layer_b = True
 
         harness_skills_report = run_close_harness_refinements(
             verify=verify_dict,
@@ -1268,7 +1241,6 @@ def run_close(
             snapshot=enriched,
             market_review=market_review_obj,
             settings=cfg,
-            step_plan=close_step_plan,
         )
         enriched["harness_skills"] = harness_skills_report.to_dict()
     except Exception as exc:
@@ -1326,7 +1298,6 @@ def run_close(
             harness_skills_report=harness_skills_report,
             experience_harness=experience_harness,
             skip_layer_b=skip_harness_layer_b,
-            step_plan=close_step_plan,
         )
         if not skip_harness_layer_b:
             if push_harness_summary:
@@ -1461,17 +1432,7 @@ def run_close(
             news_pulse_markdown=news_pulse_md,
         )
         from agent_reach.daily_run.executive_block import build_executive_context
-        from agent_reach.daily_run.symbols import portfolio_from_snapshot
-        from agent_reach.daily_run.watchlist_manager import (
-            watchlist_floor_executive_anomaly,
-            watchlist_floor_metrics,
-        )
 
-        _wl_floor = watchlist_floor_metrics(portfolio_from_snapshot(enriched), cfg)
-        _wl_exec_anomaly = watchlist_floor_executive_anomaly(
-            _wl_floor,
-            adjust_applied=bool(watchlist_adjust.get("applied")) if watchlist_adjust else None,
-        )
         feishu_result = push_report_sections(
             sections,
             settings=cfg,
@@ -1487,7 +1448,6 @@ def run_close(
                 if portfolio_summary_obj
                 else None,
                 primary_report=verify_dict,
-                anomalies=[_wl_exec_anomaly] if _wl_exec_anomaly else None,
             ),
         )
 
@@ -1524,8 +1484,6 @@ def run_close(
     wl_manifest = watchlist_adjust_manifest_summary(
         wl_result_for_manifest,
         enabled=is_watchlist_adjust_enabled(cfg),
-        portfolio=portfolio_from_snapshot(enriched),
-        settings=cfg,
     )
 
     result: dict[str, Any] = {
@@ -1570,35 +1528,6 @@ def run_close(
     }
     if harness_errors:
         result["harness_errors"] = harness_errors
-
-    if portfolio_summary_obj is not None and audit.passed:
-        try:
-            from agent_reach.daily_run.close_daily_report import persist_close_daily_report
-            from agent_reach.daily_run.snapshot_builder import load_portfolio
-
-            anomaly_notes: list[str] = []
-            if enriched.get("baseline_note"):
-                anomaly_notes.append(str(enriched["baseline_note"]))
-            try:
-                close_pf = load_portfolio(settings=cfg)
-            except FileNotFoundError:
-                close_pf = pf if isinstance(pf, dict) else None
-            else:
-                close_pf = close_pf if isinstance(close_pf, dict) else None
-            close_daily = persist_close_daily_report(
-                portfolio_summary=portfolio_summary_obj.to_dict(),
-                settings=cfg,
-                portfolio=close_pf,
-                market_review=market_review_obj,
-                audit=audit,
-                harness_errors=harness_errors or None,
-                anomaly_notes=anomaly_notes or None,
-            )
-            if close_daily.get("ok"):
-                result["close_daily_report"] = close_daily
-        except Exception as exc:
-            _workflow_harness_error(harness_errors, "close_daily_report", exc)
-
     try:
         from agent_reach.daily_run.storage.hooks import maybe_auto_distill
 
@@ -1695,11 +1624,7 @@ def prepare_close_run(
     from agent_reach.daily_run.watchlist_adjust_manifest import record_watchlist_adjust_for_manifest
 
     wl_summary = watchlist_adjust_manifest_summary(
-        wl_result,
-        enabled=wl_enabled,
-        error=wl_adjust_error,
-        portfolio=pf_work,
-        settings=cfg,
+        wl_result, enabled=wl_enabled, error=wl_adjust_error
     )
     wl_adjust_dict = wl_result.to_dict() if wl_result else None
     if wl_adjust_error and wl_adjust_dict is None:

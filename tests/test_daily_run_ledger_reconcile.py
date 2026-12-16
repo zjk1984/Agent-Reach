@@ -67,21 +67,13 @@ def test_run_ledger_reconcile_portfolio_matches(tmp_path, monkeypatch):
     )
     portfolio.write_text(
         json.dumps(
-                {
-                    "cash": 48805.0,
-                    "total": 99999.0,
-                    "holdings": [
-                        {
-                            "code": "000725",
-                            "name": "京东方A",
-                            "shares": 500,
-                            "cost": 5.95,
-                            "price": 5.71,
-                            "quote_source": "eastmoney",
-                        },
-                    ],
-                    "trade_session_date": "2026-10-23",
-                },
+            {
+                "cash": 48805.0,
+                "holdings": [
+                    {"code": "000725", "name": "京东方A", "shares": 500, "cost": 5.95, "price": 5.71},
+                ],
+                "trade_session_date": "2026-10-23",
+            },
             ensure_ascii=False,
         ),
         encoding="utf-8",
@@ -116,13 +108,10 @@ def test_run_ledger_reconcile_portfolio_matches(tmp_path, monkeypatch):
         portfolio_path=portfolio,
         focus_codes=["000725"],
         mark_dates=[date(2026, 10, 23)],
-        settings={"ledger_reconcile": {"weekly_realized_enabled": False}},
     )
     row = next(h for h in result.holdings if h.code == "000725")
     assert row.shares_match is True
     assert row.ledger_shares == 500
-    assert "book_vs_market" in result.to_dict()
-    assert result.to_dict()["book_vs_market"].get("book_vs_market_gap") is not None
     md = render_ledger_reconcile_markdown(result)
     assert "000725" in md
     assert "持仓：portfolio vs ledger" in md
@@ -148,16 +137,22 @@ def test_gather_cost_marks_flags_cost_equals_price():
     assert rows[0].mark_price is None
 
 
-def test_filter_ledger_entries_trades_effective_after():
-    from agent_reach.daily_run.ledger_reconcile import _filter_ledger_entries_for_reconcile
+def test_ops_cli_dry_run_rejects_apply(tmp_path, capsys):
+    from argparse import Namespace
 
-    entries = [
-        {"at": "2026-09-01T00:00:00+00:00"},
-        {"at": "2026-09-05T00:00:00+00:00"},
-    ]
-    out = _filter_ledger_entries_for_reconcile(
-        entries,
-        {"ledger_reconcile": {"trades_effective_after": "2026-09-04"}},
-    )
-    assert len(out) == 1
-    assert out[0]["at"].startswith("2026-09-05")
+    from agent_reach.daily_run import ops_cli
+
+    with pytest.raises(SystemExit) as exc:
+        ops_cli.cmd_ops(
+            Namespace(
+                ops_action="ledger-reconcile",
+                as_of="",
+                ledger="",
+                portfolio="",
+                focus="002583",
+                mark_dates="2026-10-23",
+                json=False,
+                apply=True,
+            )
+        )
+    assert exc.value.code == 2

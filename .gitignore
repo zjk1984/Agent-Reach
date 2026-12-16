@@ -14,5 +14,3 @@ build/
 uv.lock
 ticket-sniper/
 travelskill/
-pipeline.pid
-run.pid

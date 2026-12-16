@@ -30,9 +30,7 @@ def analyze_equity_curve(daily_totals: list[dict[str, Any]]) -> dict[str, Any]:
     points.sort(key=lambda x: x[0])
     start = points[0][1]
     end = points[-1][1]
-    from agent_reach.daily_run.market_value_stats import LEGACY_BOOK_PEAK_NAV
-
-    peak = max(points[0][1], float(LEGACY_BOOK_PEAK_NAV))
+    peak = points[0][1]
     max_dd = 0.0
     max_dd_day = points[0][0]
     for day, total in points:

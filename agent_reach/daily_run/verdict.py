@@ -138,10 +138,7 @@ def compute_verdict(snapshot: dict[str, Any], settings: dict[str, Any]) -> Verdi
 
     if snapshot.get("audit_passed") is False:
         label_key = "watch" if label_key != "avoid" else "avoid"
-        from agent_reach.daily_run.intraday_policy import intraday_audit_verdict_warn_only
-
-        if not intraday_audit_verdict_warn_only(snapshot):
-            blocked = True
+        blocked = True
         downgrade.append("数据审计未通过")
         confidence = "低"
 
