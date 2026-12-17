@@ -1,15 +1,11 @@
-# -*- coding: utf-8
-<<<<<<< HEAD
-"""Portfolio-level quote coverage and quote-fetch meta enrichment.
+# -*- coding: utf-8 -*-
+"""Portfolio-level D1 quote + D4 technicals coverage (decoupled health scoring).
 
 Coverage口径（TASK-18）:
 - 分母：合并持仓 + 观察池（各 code 去重一次）。
 - 小池容差：当 symbol_count <= 6 时，允许至多 1 只缺 live quote。
 - 阈值：data_audit_cfg 的 min_quote_coverage_pct（默认 0.8；harness 可至 0.85）。
 """
-=======
-"""Portfolio-level D1 quote + D4 technicals coverage (decoupled health scoring)."""
->>>>>>> parent of 1c02ca8 (revert: Batch1 gate rollback (pytest +1 FAILED) (#187))
 
 from __future__ import annotations
 

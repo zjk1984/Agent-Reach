@@ -122,11 +122,26 @@ def test_auditor_still_blocks_low_quote_coverage():
             "sentiment": {"summary": "ok"},
         },
         "portfolio": {
-            "holdings": [{"code": "688008", "name": "A", "price": 10.0, "quote_source": "eastmoney", "ma20": 9.5}],
-            "watchlist": [{"code": "603986", "name": "B"}],
+            "holdings": [
+                {"code": "688008", "name": "A", "price": 10.0, "quote_source": "eastmoney", "ma20": 9.5},
+                {"code": "600000", "name": "C", "price": 10.0, "quote_source": "eastmoney", "ma20": 9.5},
+                {"code": "600519", "name": "D", "price": 10.0, "quote_source": "eastmoney", "ma20": 9.5},
+                {"code": "000001", "name": "E", "price": 10.0, "quote_source": "eastmoney", "ma20": 9.5},
+            ],
+            "watchlist": [
+                {"code": "603986", "name": "B"},
+                {"code": "000725", "name": "F"},
+                {"code": "002273", "name": "G"},
+                {"code": "601138", "name": "H"},
+            ],
         },
-        "watchlist": [{"code": "603986", "name": "B"}],
-        "quote_fetch": {"coverage_pct": 50.0, "errors": {"603986": "missing"}},
+        "watchlist": [
+            {"code": "603986", "name": "B"},
+            {"code": "000725", "name": "F"},
+            {"code": "002273", "name": "G"},
+            {"code": "601138", "name": "H"},
+        ],
+        "quote_fetch": {"coverage_pct": 50.0, "errors": {"603986": "missing", "000725": "missing", "002273": "missing"}},
     }
     result = run_data_audit(snap, settings)
     assert result.passed is False
