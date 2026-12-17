@@ -107,6 +107,13 @@ def run_data_audit(
             msg = f"{scope}行情覆盖率 {coverage_pct}% 低于阈值 {min_cov:.0%}"
             if relief:
                 msg = f"{msg}（小池容差已生效，不应阻断）"
+            missing = list((portfolio_cov or {}).get("missing_codes") or quote_meta.get("portfolio_missing_codes") or [])
+            if missing:
+                from agent_reach.daily_run.quote_coverage import _format_missing_codes_sample
+
+                sample = _format_missing_codes_sample(missing, limit=3)
+                if sample:
+                    msg += f"；缺 {sample}"
             mode = audit_cfg.get("quote_coverage_mode", "block")
             if mode == "block" and not relief:
                 issues.append(msg)

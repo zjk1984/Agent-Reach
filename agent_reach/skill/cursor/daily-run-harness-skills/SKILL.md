@@ -48,6 +48,8 @@ description: >-
 ## 收盘自动
 
 `run_close()` → `run_close_harness_refinements()` 依次 refine verify / close_improve / data_audit / **pnl_overview** / **pnl_target** / **finance_close** / **finance_ledger_prep** / **finance_ledger** / **expert_consensus** / **watchlist_adjust** / **watchlist_intel** / **xueqiu_hit**；
+
+**工作日子集（AR-46）**：`harness.close_subset.enabled=true` 时，周一至周五仅跑 `weekday_steps`（默认 verify/data_audit/pnl_* / close_layer_a），并跳过 `close_layer_b`；**周六** `saturday_full` 仍跑全量 harness。手动：`run_close_harness.py --subset auto|full|subset`。
 `append_experience_entry()` → experience harness（harness 模式下 rules 同步进 memory/policy）；
 随后 `run_close_layer_a_refinement()` 只写入组合盈亏等 residual。
 
