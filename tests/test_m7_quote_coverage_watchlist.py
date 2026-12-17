@@ -89,7 +89,8 @@ def test_portfolio_quote_coverage_merged_holdings_watchlist():
     assert cov["symbol_count"] == 2
     assert cov["quoted_count"] == 1
     assert cov["coverage_pct"] == 50.0
-    assert cov["below_threshold"] is True
+    assert cov["small_pool_relief"] is True
+    assert cov["below_threshold"] is False
 
 
 def test_close_summary_shows_portfolio_quote_warning():

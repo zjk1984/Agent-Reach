@@ -376,6 +376,21 @@ def run_morning_for_symbols(
             if row_narrative and not row_narrative.get("skipped"):
                 persist_morning_narrative(row_narrative, code=row.get("code"))
 
+    from agent_reach.daily_run.morning_recovery import (
+        ensure_watchlist_floor_after_morning,
+        finalize_morning_baseline_from_symbol_results,
+    )
+
+    baseline_finalize = finalize_morning_baseline_from_symbol_results(
+        symbol_results,
+        primary_code=primary,
+    )
+    watchlist_floor = ensure_watchlist_floor_after_morning(
+        cfg,
+        portfolio=pf,
+        config=config,
+    )
+
     return {
         "job": "morning",
         "symbols_mode": (cfg.get("schedule") or {}).get("symbols_mode", "primary"),
@@ -385,6 +400,8 @@ def run_morning_for_symbols(
         "errors": errors,
         "watchlist_adjust": watchlist_adjust,
         "watchlist_adjust_summary": watchlist_adjust_summary,
+        "morning_baseline_finalize": baseline_finalize,
+        "watchlist_floor_recovery": watchlist_floor,
         "feishu": feishu_result or (symbol_results[-1]["feishu"] if symbol_results else None),
     }
 

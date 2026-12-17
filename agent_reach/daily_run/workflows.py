@@ -1663,6 +1663,7 @@ def save_morning_baseline(
     *,
     code: Optional[str] = None,
     primary_code: Optional[str] = None,
+    force_legacy: bool = False,
 ) -> Path:
     """Persist morning snapshot for later close verification."""
     import json
@@ -1685,7 +1686,7 @@ def save_morning_baseline(
             pass
 
     pc = _normalize_code(str(primary_code)) if primary_code else None
-    if path is not None or (pc and norm == pc):
+    if path is not None or force_legacy or (pc and norm == pc):
         legacy = path or _default_baseline_path()
         legacy.parent.mkdir(parents=True, exist_ok=True)
         legacy.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

@@ -94,13 +94,24 @@ def run_data_audit(
             quote_meta["portfolio_coverage_pct"] = coverage_pct
             quote_meta["portfolio_missing_codes"] = list(portfolio_cov.get("missing_codes") or [])
     if coverage_pct is not None:
-        cov = float(coverage_pct) / 100.0
-        if cov < min_cov:
+        portfolio_below = (
+            bool(portfolio_cov.get("below_threshold"))
+            if portfolio_cov and portfolio_cov.get("symbol_count")
+            else None
+        )
+        ratio_below = float(coverage_pct) / 100.0 < min_cov
+        below = portfolio_below if portfolio_below is not None else ratio_below
+        if below:
             scope = "组合" if portfolio_cov and portfolio_cov.get("symbol_count") else "快照"
+            relief = portfolio_cov.get("small_pool_relief") if portfolio_cov else False
             msg = f"{scope}行情覆盖率 {coverage_pct}% 低于阈值 {min_cov:.0%}"
+            if relief:
+                msg = f"{msg}（小池容差已生效，不应阻断）"
             mode = audit_cfg.get("quote_coverage_mode", "block")
-            if mode == "block":
+            if mode == "block" and not relief:
                 issues.append(msg)
+            elif mode == "block" and relief:
+                warnings.append(msg)
             else:
                 warnings.append(msg)
         fetch_errors = quote_meta.get("errors") or {}
