@@ -201,6 +201,57 @@ def watchlist_removal_allowed_below_min(reason: str) -> bool:
     return any(fragment in text for fragment in _WATCHLIST_EXPLICIT_BELOW_MIN_FRAGMENTS)
 
 
+def refill_watchlist_to_effective_min(
+    portfolio: dict[str, Any],
+    snapshot: dict[str, Any],
+    settings: dict[str, Any],
+) -> WatchlistAdjustResult:
+    """Single-shot refill to effective min_size (may add multiple names in one call)."""
+    if not is_watchlist_adjust_enabled(settings):
+        return WatchlistAdjustResult(
+            applied=False,
+            portfolio=portfolio,
+            message="watchlist.auto_adjust 未启用",
+        )
+    pf = copy_portfolio(portfolio)
+    held_codes = {
+        _normalize_code(str(h.get("code", "")))
+        for h in pf.get("holdings") or []
+        if h.get("code")
+    }
+    target_min = effective_watchlist_min(settings, pf)
+    before = _watchlist_only_count(pf, held_codes)
+    if before >= target_min:
+        return WatchlistAdjustResult(
+            applied=False,
+            portfolio=pf,
+            message=f"观察池非持仓 {before} 只，已达下限 {target_min}",
+        )
+    enriched = build_enriched_symbols(snapshot)
+    changes: list[WatchlistChange] = []
+    base_mss = float(snapshot.get("mss_final") or 50.0)
+    _fill_watchlist_to_min(
+        pf,
+        snapshot,
+        settings,
+        enriched,
+        changes,
+        held_codes=held_codes,
+        base_mss=base_mss,
+    )
+    after = _watchlist_only_count(pf, held_codes)
+    applied = after > before or bool(changes)
+    msg = f"观察池非持仓 {before}→{after}（目标≥{target_min}）"
+    if after < target_min:
+        msg += "；候选不足未能补满"
+    return WatchlistAdjustResult(
+        applied=applied,
+        portfolio=pf,
+        changes=changes,
+        message=msg,
+    )
+
+
 def _can_remove_watchlist_entry(
     pf: dict[str, Any],
     held_codes: set[str],

@@ -631,6 +631,16 @@ def _run_scheduled_inner(
         )
 
         attach_watchlist_adjust_to_manifest_payload(fail_payload)
+        if job == "morning":
+            try:
+                from agent_reach.daily_run.morning_recovery import ensure_watchlist_floor_after_morning
+
+                fail_payload["watchlist_floor_recovery"] = ensure_watchlist_floor_after_morning(
+                    settings,
+                    config=config,
+                )
+            except Exception as exc:
+                fail_payload["watchlist_floor_recovery"] = {"error": str(exc)[:200]}
         save_run_manifest(job, fail_payload, duration_ms=duration_ms)
         clear_watchlist_adjust_manifest_pending()
         raise

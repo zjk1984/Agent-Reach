@@ -1,5 +1,11 @@
 # -*- coding: utf-8
-"""Portfolio-level quote coverage and quote-fetch meta enrichment."""
+"""Portfolio-level quote coverage and quote-fetch meta enrichment.
+
+Coverage口径（TASK-18）:
+- 分母：合并持仓 + 观察池（各 code 去重一次）。
+- 小池容差：当 symbol_count <= 6 时，允许至多 1 只缺 live quote。
+- 阈值：data_audit_cfg 的 min_quote_coverage_pct（默认 0.8；harness 可至 0.85）。
+"""
 
 from __future__ import annotations
 
@@ -7,6 +13,9 @@ from typing import Any, Optional
 
 from agent_reach.daily_run.data_audit_policy import data_audit_cfg
 from agent_reach.daily_run.quote_fetch import QuoteFetchResult, normalize_code
+
+SMALL_POOL_MAX_SYMBOLS = 6
+SMALL_POOL_ALLOWED_MISSING = 1
 from agent_reach.daily_run.symbols import build_enriched_symbols, portfolio_from_snapshot
 
 
@@ -119,14 +128,23 @@ def portfolio_quote_coverage(
 
     total = len(rows)
     pct = round(quoted / total * 100, 1)
-    threshold_pct = round(float(data_audit_cfg(settings or {}).get("min_quote_coverage_pct", 0.8)) * 100, 1)
+    min_cov_ratio = float(data_audit_cfg(settings or {}).get("min_quote_coverage_pct", 0.8))
+    threshold_pct = round(min_cov_ratio * 100, 1)
+    small_pool_relief = (
+        total <= SMALL_POOL_MAX_SYMBOLS and len(missing) <= SMALL_POOL_ALLOWED_MISSING
+    )
+    below = (pct < threshold_pct) and not small_pool_relief
     return {
         "symbol_count": total,
         "quoted_count": quoted,
         "coverage_pct": pct,
         "missing_codes": missing,
-        "below_threshold": pct < threshold_pct,
+        "below_threshold": below,
         "threshold_pct": threshold_pct,
+        "min_quote_coverage_ratio": min_cov_ratio,
+        "coverage_mode": "small_pool_allow_one_missing" if small_pool_relief else "ratio",
+        "small_pool_relief": small_pool_relief,
+        "allowed_missing": SMALL_POOL_ALLOWED_MISSING if total <= SMALL_POOL_MAX_SYMBOLS else 0,
     }
 
 
