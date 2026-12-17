@@ -113,6 +113,12 @@ class MarketDataRouter:
             for code, err in last_res.errors.items():
                 if code not in aggregate.quotes:
                     aggregate.errors[code] = err
+            for code, traces in last_res.source_traces.items():
+                bucket = aggregate.source_traces.setdefault(code, [])
+                for entry in traces:
+                    if entry not in bucket:
+                        bucket.append(entry)
+            aggregate.flags.update(last_res.flags)
             still_missing = [c for c in unique if c not in result]
             if not still_missing:
                 break
@@ -181,6 +187,8 @@ class MarketDataRouter:
                 c: fetch_meta.errors.get(c, "no quote from configured sources")
                 for c in missing_after
             },
+            source_traces=dict(fetch_meta.source_traces),
+            flags=dict(fetch_meta.flags),
         )
 
         return result
@@ -207,6 +215,10 @@ class MarketDataRouter:
                 for c in unique
                 if c not in fetch_res.quotes
             }
+        if fetch_res.source_traces:
+            meta["source_traces"] = dict(fetch_res.source_traces)
+        if fetch_res.flags:
+            meta.update({k: v for k, v in fetch_res.flags.items() if k.startswith("xueqiu")})
         return enrich_quote_fetch_meta(meta, fetch_res, settings=self.settings)
 
     # -------------------------------------------------------------------------
