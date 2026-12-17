@@ -1490,6 +1490,7 @@ def run_close(
         summary_in_main_push=push_harness_summary,
     )
 
+    from agent_reach.daily_run.symbols import portfolio_from_snapshot
     from agent_reach.daily_run.watchlist_manager import (
         WatchlistAdjustResult,
         WatchlistChange,
