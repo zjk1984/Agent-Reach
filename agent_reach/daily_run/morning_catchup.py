@@ -79,12 +79,31 @@ def _eval_bool_passed(node: Any) -> Optional[bool]:
     return bool(passed)
 
 
+def _morning_manifest_working_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Flatten schedule morning manifest: ``payload.result.*`` → working view."""
+    merged: dict[str, Any] = dict(payload)
+    inner = payload.get("result")
+    if isinstance(inner, dict):
+        snap = inner.get("snapshot")
+        if isinstance(snap, dict):
+            merged.setdefault("snapshot", snap)
+        evaluation = inner.get("evaluation")
+        if evaluation is not None:
+            merged.setdefault("evaluation", evaluation)
+    top_qf = payload.get("quote_fetch")
+    if isinstance(top_qf, dict) and top_qf:
+        snap = dict(merged.get("snapshot") or {})
+        snap.setdefault("quote_fetch", top_qf)
+        merged["snapshot"] = snap
+    return merged
+
+
 def morning_manifest_needs_catchup(record: Optional[dict[str, Any]]) -> tuple[bool, str]:
     """True when playbook L1-B should fire (FAIL or incomplete)."""
     if record is None:
         return True, "no morning manifest today (incomplete)"
 
-    payload = record.get("payload") or {}
+    payload = _morning_manifest_working_payload(record.get("payload") or {})
     if payload.get("skipped"):
         reason = str(payload.get("reason") or "morning skipped")
         return True, reason

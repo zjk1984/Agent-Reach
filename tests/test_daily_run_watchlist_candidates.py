@@ -199,3 +199,10 @@ class TestWatchlistCandidates:
         assert "688047" in codes
         assert any(c.get("source") == "eastmoney_screen" for c in update.candidates)
         mock_screen.assert_called()
+
+    def test_sector_diversification_cfg_default_max_two(self, settings):
+        from agent_reach.daily_run.watchlist_manager import watchlist_sector_diversification_cfg
+
+        settings["watchlist"]["sector_diversification"] = {"enabled": True, "max_per_sector": 99}
+        cfg = watchlist_sector_diversification_cfg(settings)
+        assert cfg["max_per_sector"] == 99

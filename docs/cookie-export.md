@@ -26,6 +26,7 @@ agent-reach configure twitter-cookies <your_pasted_string>
 | Site | URL to visit | What to tell Agent |
 |------|-------------|-------------------|
 | Twitter/X | https://x.com | "Here are my Twitter cookies: [paste]" |
+| Xueqiu (雪球) | https://xueqiu.com | Paste Header String into `xueqiu_cookie` in config or `XUEQIU_COOKIE` |
 | XiaoHongShu | https://www.xiaohongshu.com | "Here are my XHS cookies: [paste]" |
 | Bilibili | https://www.bilibili.com | "Here are my Bilibili cookies: [paste]" |
 

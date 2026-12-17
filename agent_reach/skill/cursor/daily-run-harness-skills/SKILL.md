@@ -102,7 +102,7 @@ python3 .cursor/skills/daily-run-code-walk/scripts/run_walk.py
 
 - Layer B：`use_llm_review: true` 时审查门控也走 DeepSeek；无 key 时规则兜底。
 - Summarize：Layer A 成功后追加综合 edits；**禁止** morning/intraday；无 key 时 skip（不重复写 Layer A）。
-- 周六 `sync_canonical_skill_to_local()` 同步 canonical skill 至 `~/.agents/skills/` **并**复制 repo `.cursor/skills/daily-run-*`（SKILL.md + `scripts/` + `references/`）至 `~/.cursor/skills/`。
+- 周六 `sync_canonical_skill_to_local()` 同步 canonical skill 至 `~/.agents/skills/` **并**从 `agent_reach/skill/cursor/daily-run-*` 复制（SKILL.md + `scripts/` + `references/`）至 `~/.cursor/skills/`（仓库内 `.cursor/skills/` 仅为指向 canonical 的符号链接）。
 - 高频 job 的 Layer A **保持确定性**，不改为 LLM。
 
 ```json

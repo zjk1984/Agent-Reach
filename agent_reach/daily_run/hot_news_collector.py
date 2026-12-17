@@ -33,8 +33,8 @@ PLATFORM_SPECS: dict[str, dict[str, Any]] = {
 }
 
 DEFAULT_BASE_URLS = [
-    "http://127.0.0.1:8787",
     "https://60s.viki.moe",
+    "http://127.0.0.1:8787",
 ]
 
 

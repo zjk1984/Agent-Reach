@@ -191,6 +191,36 @@ def build_gate_from_decision_apply(
     }
 
 
+def _resolve_fill_reason(
+    decision_action: str,
+    *,
+    ledger_delta: Optional[list[dict[str, Any]]],
+    skip_reason: Optional[str],
+    gate: dict[str, Any],
+) -> str:
+    """Compact fill leg for manifest grep + Feishu one-liner (decision → gate → fill)."""
+    if ledger_delta:
+        parts = []
+        for row in ledger_delta:
+            side = row.get("side") or "?"
+            code = row.get("code") or "?"
+            shares = row.get("shares")
+            share_s = f"{shares}股" if shares is not None else "—"
+            parts.append(f"{side} {code} {share_s}")
+        return "filled: " + ", ".join(parts)
+    action = str(decision_action or "hold").lower()
+    if action in ("buy", "sell"):
+        if skip_reason and str(skip_reason).strip():
+            return str(skip_reason).strip()[:240]
+        block_kind = gate.get("block_kind")
+        if gate.get("blocked") and block_kind:
+            return f"gate:{block_kind}"
+        if gate.get("guard_capped"):
+            return "guard_capped"
+        return "no_fill"
+    return "hold"
+
+
 def _resolve_skip_reason(
     decision_action: str,
     *,
@@ -241,7 +271,7 @@ def build_decision_closure(
     *,
     skip_reason: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Manifest + Feishu Tier-A: decision, gate, ledger_delta, skip_reason."""
+    """Manifest + Feishu Tier-A: decision, gate, ledger_delta, skip_reason, fill_reason."""
     apply_dict = dict(apply or {})
     action = _decision_action(decision)
     gate = build_gate_from_decision_apply(decision, apply_dict)
@@ -254,11 +284,18 @@ def build_decision_closure(
         decision=decision,
         explicit_skip=skip_reason,
     )
+    fill_reason = _resolve_fill_reason(
+        action,
+        ledger_delta=ledger_delta,
+        skip_reason=skip,
+        gate=gate,
+    )
     record = {
         "decision": action,
         "gate": gate,
         "ledger_delta": ledger_delta,
         "skip_reason": skip,
+        "fill_reason": fill_reason,
     }
     validate_decision_closure(record)
     return record
@@ -322,6 +359,47 @@ def render_decision_closure_tier_a_line(
     return f"**执行/gate:**{sym} {action} · gate={gate_label} · {ledger_part}{skip_part}"
 
 
+def _closure_with_fill_reason(closure: dict[str, Any]) -> dict[str, Any]:
+    if closure.get("fill_reason"):
+        return closure
+    enriched = dict(closure)
+    enriched["fill_reason"] = _resolve_fill_reason(
+        str(closure.get("decision") or "hold"),
+        ledger_delta=closure.get("ledger_delta"),
+        skip_reason=closure.get("skip_reason"),
+        gate=closure.get("gate") or {},
+    )
+    return enriched
+
+
+def render_exec_trace_oneline(
+    closure: dict[str, Any],
+    *,
+    code: str = "",
+    name: str = "",
+) -> str:
+    """Plain manifest one-liner: decision → gate → fill (no markdown)."""
+    closure = _closure_with_fill_reason(closure)
+    action = str(closure.get("decision") or "hold")
+    gate = closure.get("gate") or {}
+    if gate.get("blocked") and gate.get("block_kind"):
+        gate_label = str(gate["block_kind"])
+    elif gate.get("guard_capped"):
+        gate_label = "guard_capped"
+    elif gate.get("status") == "open" and not gate.get("blocked"):
+        gate_label = "OK"
+    else:
+        gate_label = str(gate.get("status") or "—")
+    sym = code or closure.get("code") or ""
+    if name and sym:
+        sym = f"{name}({sym})"
+    elif name:
+        sym = name
+    prefix = f"{sym} · " if sym else ""
+    fill_reason = str(closure.get("fill_reason") or "—")
+    return f"{prefix}{action} → gate={gate_label} → {fill_reason}"
+
+
 def attach_decision_closure_to_manifest_payload(payload: dict[str, Any]) -> None:
     """Promote intraday/midday decision closure onto schedule manifest payload."""
     if not isinstance(payload, dict):
@@ -350,9 +428,29 @@ def attach_decision_closure_to_manifest_payload(payload: dict[str, Any]) -> None
     if not closures:
         return
     payload["decision_closures"] = closures
-    payload["decision_closure"] = closures[-1]
-    lines = [render_decision_closure_tier_a_line(c) for c in closures]
-    payload["decision_closure_tier_a"] = lines[-1] if len(lines) == 1 else lines
+    last = closures[-1]
+    payload["decision_closure"] = last
+    lines = [
+        render_decision_closure_tier_a_line(
+            c, code=str(c.get("code") or ""), name=str(c.get("name") or "")
+        )
+        for c in closures
+    ]
+    onelines = [
+        render_exec_trace_oneline(
+            c, code=str(c.get("code") or ""), name=str(c.get("name") or "")
+        )
+        for c in closures
+    ]
+    tier_a = lines[-1] if len(lines) == 1 else lines
+    plain = onelines[-1] if len(onelines) == 1 else onelines
+    payload["decision_closure_tier_a"] = tier_a
+    payload["exec_trace_oneline"] = plain
+    payload["decision_closure_line"] = tier_a[-1] if isinstance(tier_a, list) else tier_a
+    payload["exec_trace"] = {
+        **last,
+        "oneline": plain[-1] if isinstance(plain, list) else plain,
+    }
 
 
 @dataclass
@@ -643,10 +741,19 @@ def render_decision_trace_markdown(event: DecisionEvent | dict[str, Any]) -> str
     """Feishu snippet: intent vs apply (jev quote.capped style)."""
     data = event.to_dict() if isinstance(event, DecisionEvent) else dict(event)
     if data.get("late"):
-        return (
-            f"⏭ **late_scan** · {data.get('scan_id')} · {data.get('name')} ({data.get('code')})\n"
-            f"- {data.get('apply', {}).get('message') or data.get('decision', {}).get('reasoning')}"
-        )
+        lines = [
+            f"⏭ **late_scan** · {data.get('scan_id')} · {data.get('name')} ({data.get('code')})",
+            f"- {data.get('apply', {}).get('message') or data.get('decision', {}).get('reasoning')}",
+        ]
+        closure = data.get("closure") or {}
+        if closure:
+            plain = render_exec_trace_oneline(
+                closure,
+                code=str(data.get("code") or ""),
+                name=str(data.get("name") or ""),
+            )
+            lines.append(f"- **trace** {plain}")
+        return "\n".join(lines)
 
     dec = data.get("decision") or {}
     apply = data.get("apply") or {}
@@ -683,6 +790,18 @@ def render_decision_trace_markdown(event: DecisionEvent | dict[str, Any]) -> str
         lines.append(f"- **apply** ⛔ 阻断 — {apply.get('message') or dec.get('reasoning', '')[:200]}")
     else:
         lines.append(f"- **apply** ⏸ hold")
+
+    closure = data.get("closure") or {}
+    if closure:
+        try:
+            plain = render_exec_trace_oneline(
+                closure,
+                code=str(data.get("code") or ""),
+                name=str(data.get("name") or ""),
+            )
+            lines.append(f"- **trace** {plain}")
+        except Exception:
+            pass
 
     totals = data.get("totals") or {}
     if totals.get("late_scans"):

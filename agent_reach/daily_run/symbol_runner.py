@@ -572,9 +572,9 @@ def run_intraday_for_symbols(
         primary_report: dict[str, Any] = {}
         closure_line = None
         for row in ordered_results:
-            inner = (row.get("result") or {}).get("trade") or {}
-            if inner.get("decision_closure_line"):
-                closure_line = inner.get("decision_closure_line")
+            run = row.get("result") or {}
+            if run.get("decision_closure_line"):
+                closure_line = run.get("decision_closure_line")
             ev = ((row.get("result") or {}).get("scan") or {}).get("evaluation") or {}
             rep = ev.get("report") or {}
             if rep and not primary_report:
@@ -755,6 +755,7 @@ def run_close_for_symbols(
     )
 
     wl_result = None
+    whatif_weekly_gate_meta: dict[str, Any] | None = None
     wl_adjust_summary = watchlist_adjust_manifest_summary(
         None, enabled=is_watchlist_adjust_enabled(cfg)
     )
@@ -948,40 +949,23 @@ def run_close_for_symbols(
             watchlist_adjust=wl_result.to_dict() if wl_result else None,
             settings=cfg,
         )
-        from agent_reach.daily_run.sell_rules_whatif import (
-            build_buy_rules_whatif,
-            build_intraday_friction_whatif,
-            build_intraday_sell_whatif,
-            build_sell_rules_whatif,
-        )
+        from agent_reach.daily_run.whatif_weekly_gate import maybe_build_close_whatif_bundle
 
-        sell_rules_whatif = build_sell_rules_whatif(
-            summary=portfolio_summary_obj.to_dict(),
-            baseline=morning_bl,
-            current=primary_snap,
+        (
+            sell_rules_whatif,
+            buy_rules_whatif,
+            intraday_friction_whatif,
+            intraday_sell_whatif,
+            whatif_weekly_gate,
+        ) = maybe_build_close_whatif_bundle(
             settings=cfg,
-        ).to_dict()
-        buy_rules_whatif = build_buy_rules_whatif(
-            summary=portfolio_summary_obj.to_dict(),
-            baseline=morning_bl,
-            current=primary_snap,
-            intraday_trades=merged_intraday_trades,
-            settings=cfg,
-        ).to_dict()
-        intraday_friction_whatif = build_intraday_friction_whatif(
+            snapshot=primary_snap,
             summary=portfolio_summary_obj.to_dict(),
             baseline=morning_bl,
             current=primary_snap,
             intraday_trades=merged_intraday_trades,
-            settings=cfg,
-        ).to_dict()
-        intraday_sell_whatif = build_intraday_sell_whatif(
-            summary=portfolio_summary_obj.to_dict(),
-            baseline=morning_bl,
-            current=primary_snap,
-            intraday_trades=merged_intraday_trades,
-            settings=cfg,
-        ).to_dict()
+        )
+        whatif_weekly_gate_meta = whatif_weekly_gate.to_dict()
         portfolio_summary_obj.sell_rules_whatif = sell_rules_whatif
         portfolio_summary_obj.buy_rules_whatif = buy_rules_whatif
         portfolio_summary_obj.intraday_friction_whatif = intraday_friction_whatif
@@ -1163,6 +1147,8 @@ def run_close_for_symbols(
     }
     if wl_result is not None:
         close_payload["watchlist_adjust"] = wl_result.to_dict()
+    if whatif_weekly_gate_meta:
+        close_payload["whatif_weekly_gate"] = whatif_weekly_gate_meta
     record_watchlist_adjust_for_manifest(
         watchlist_adjust=close_payload.get("watchlist_adjust"),
         watchlist_adjust_summary=wl_adjust_summary,

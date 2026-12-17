@@ -39,7 +39,7 @@
 ## 工具门禁（Exa / 60s）
 
 - Exa：同 query **86400s** 内不重复（`exa_cache`）
-- 60s：`http://127.0.0.1:8787` → fallback `https://60s.viki.moe`
+- 60s：`https://60s.viki.moe` → fallback `http://127.0.0.1:8787`（若已自建）
 - 盘中 intraday：**不**拉 Exa 全量；仅 quotes enrich
 
 ## 补跑命令

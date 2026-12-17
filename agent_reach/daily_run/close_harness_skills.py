@@ -31,6 +31,7 @@ class CloseHarnessSkillsReport:
     market_emotion: dict[str, Any] = field(default_factory=dict)
     close_layer_a: dict[str, Any] = field(default_factory=dict)
     effective_overlay: dict[str, Any] = field(default_factory=dict)
+    whatif_weekly_gate: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -51,6 +52,7 @@ class CloseHarnessSkillsReport:
             "market_emotion": self.market_emotion,
             "close_layer_a": self.close_layer_a,
             "effective_overlay": self.effective_overlay,
+            "whatif_weekly_gate": self.whatif_weekly_gate,
             "total_changes": sum(
                 int((block or {}).get("changes") or 0)
                 for block in (
@@ -88,10 +90,20 @@ def run_close_harness_refinements(
     snapshot: Optional[dict[str, Any]] = None,
     market_review: Optional[dict[str, Any]] = None,
     settings: Optional[dict[str, Any]] = None,
+    whatif_weekly_gate: Optional[dict[str, Any]] = None,
 ) -> CloseHarnessSkillsReport:
     """Run verify / close_improve / data_audit harness refinements after close."""
     cfg = effective_settings(settings or load_settings())
     report = CloseHarnessSkillsReport()
+    if whatif_weekly_gate:
+        report.whatif_weekly_gate = dict(whatif_weekly_gate)
+
+    skip_whatif_harness = bool((whatif_weekly_gate or {}).get("skip_close_whatif"))
+    whatif_harness_reason = (
+        (whatif_weekly_gate or {}).get("manifest_note")
+        or (whatif_weekly_gate or {}).get("reason")
+        or "whatif_weekly_only"
+    )
 
     from agent_reach.daily_run.verify_harness import apply_verify_harness_refinement
 
@@ -168,19 +180,31 @@ def run_close_harness_refinements(
 
         harness_cfg = cfg.get("harness") or {}
         jobs = harness_cfg.get("jobs") or {}
-        if jobs.get("intraday_friction", True):
-            report.intraday_friction = apply_intraday_friction_harness_refinement(
-                portfolio_summary,
-                settings=cfg,
-            )
+        if skip_whatif_harness:
+            report.intraday_friction = {
+                "skipped": True,
+                "reason": whatif_harness_reason,
+                "job": "intraday_friction",
+            }
+            report.intraday_sell = {
+                "skipped": True,
+                "reason": whatif_harness_reason,
+                "job": "intraday_sell",
+            }
+        else:
+            if jobs.get("intraday_friction", True):
+                report.intraday_friction = apply_intraday_friction_harness_refinement(
+                    portfolio_summary,
+                    settings=cfg,
+                )
 
-        from agent_reach.daily_run.intraday_sell_harness import apply_intraday_sell_harness_refinement
+            from agent_reach.daily_run.intraday_sell_harness import apply_intraday_sell_harness_refinement
 
-        if jobs.get("intraday_sell", True):
-            report.intraday_sell = apply_intraday_sell_harness_refinement(
-                portfolio_summary,
-                settings=cfg,
-            )
+            if jobs.get("intraday_sell", True):
+                report.intraday_sell = apply_intraday_sell_harness_refinement(
+                    portfolio_summary,
+                    settings=cfg,
+                )
 
         from agent_reach.daily_run.finance_close_harness import apply_finance_close_harness_refinement
 
