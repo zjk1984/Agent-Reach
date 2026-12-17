@@ -151,9 +151,10 @@ class TestSnapshotBuilder:
         else:
             assert data.get("holdings") or data.get("watchlist")
 
+    @patch("agent_reach.daily_run.data_router.get_market_data_router")
     @patch("agent_reach.daily_run.snapshot_builder.load_last_snapshot", return_value=None)
-    @patch("agent_reach.daily_run.snapshot_builder.fetch_quotes_map", return_value={})
-    def test_build_snapshot_no_enrich(self, mock_fetch, mock_last, portfolio):
+    def test_build_snapshot_no_enrich(self, mock_last, mock_get_router, portfolio):
+        _mock_market_data_router(mock_get_router, quotes={})
         snap = build_snapshot(portfolio, enrich=False)
         assert snap["code"] == "688008"
         assert snap.get("enrich_level") == "lite"
