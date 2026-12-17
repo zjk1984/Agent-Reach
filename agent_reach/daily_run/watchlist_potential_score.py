@@ -305,6 +305,82 @@ def candidate_potential_sort_key(
     ).score
 
 
+def _watchlist_potential_scored_rows(
+    portfolio: dict[str, Any],
+    enriched: dict[str, dict[str, Any]],
+    *,
+    snapshot: Optional[dict[str, Any]] = None,
+    settings: Optional[dict[str, Any]] = None,
+    base_mss: float = 50.0,
+) -> list[tuple[float, str, str, str]]:
+    """Return (score, display_name, reason, code) sorted descending by score."""
+    watchlist = list(portfolio.get("watchlist") or [])
+    scored: list[tuple[float, str, str, str]] = []
+    for w in watchlist:
+        if not isinstance(w, dict):
+            continue
+        code = _normalize_code(str(w.get("code") or ""))
+        cand = {"code": code, "name": w.get("name"), "keywords": w.get("keywords") or []}
+        row = {**w, **enriched.get(code, {})}
+        if w.get("potential_score") is not None and w.get("potential_reason"):
+            pot_score = float(w["potential_score"])
+            reason = str(w["potential_reason"])
+        else:
+            pot = compute_watchlist_potential(
+                cand,
+                row=row,
+                snapshot=snapshot,
+                settings=settings,
+                base_mss=base_mss,
+            )
+            pot_score = pot.score
+            reason = pot.primary_reason
+        name = str(w.get("name") or code)
+        scored.append((pot_score, name, reason, code))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return scored
+
+
+def render_intraday_watchlist_potential_one_line(
+    portfolio: dict[str, Any],
+    enriched: dict[str, dict[str, Any]],
+    *,
+    snapshot: Optional[dict[str, Any]] = None,
+    settings: Optional[dict[str, Any]] = None,
+    base_mss: float = 50.0,
+    limit: int = 4,
+    focus_code: Optional[str] = None,
+) -> str:
+    """Compact single-line watchlist potential summary for intraday Feishu cards."""
+    if not watchlist_potential_enabled(settings):
+        return ""
+    scored = _watchlist_potential_scored_rows(
+        portfolio,
+        enriched,
+        snapshot=snapshot,
+        settings=settings,
+        base_mss=base_mss,
+    )
+    if not scored:
+        return ""
+    focus = _normalize_code(str(focus_code or ""))
+    ordered = list(scored)
+    if focus:
+        focus_rows = [r for r in ordered if r[3] == focus]
+        if focus_rows:
+            rest = [r for r in ordered if r[3] != focus]
+            ordered = focus_rows + rest
+    parts: list[str] = []
+    for score, name, reason, _code in ordered[:limit]:
+        short = name if len(name) <= 6 else name[:4]
+        parts.append(f"{short} {int(round(score))}·{reason}")
+    line = "；".join(parts)
+    extra = len(ordered) - limit
+    if extra > 0:
+        line = f"{line}；+{extra}"
+    return f"**观察池潜力：** {line}"
+
+
 def render_watchlist_potential_markdown(
     portfolio: dict[str, Any],
     enriched: dict[str, dict[str, Any]],
@@ -317,37 +393,19 @@ def render_watchlist_potential_markdown(
     """One line per watchlist name for Feishu intraday cards."""
     if not watchlist_potential_enabled(settings):
         return ""
-    watchlist = list(portfolio.get("watchlist") or [])
-    if not watchlist:
-        return ""
-    lines = ["**观察池潜力**", ""]
-    scored: list[tuple[float, str]] = []
-    for w in watchlist:
-        if not isinstance(w, dict):
-            continue
-        code = _normalize_code(str(w.get("code") or ""))
-        cand = {"code": code, "name": w.get("name"), "keywords": w.get("keywords") or []}
-        row = {**w, **enriched.get(code, {})}
-        if w.get("potential_score") is not None and w.get("potential_reason"):
-            pot_score = float(w["potential_score"])
-            line = f"潜力 {int(round(pot_score))} · {w['potential_reason']}"
-        else:
-            pot = compute_watchlist_potential(
-                cand,
-                row=row,
-                snapshot=snapshot,
-                settings=settings,
-                base_mss=base_mss,
-            )
-            pot_score = pot.score
-            line = pot.one_liner()
-        name = str(w.get("name") or code)
-        scored.append((pot_score, f"- **{name}** ({code}) — {line}"))
+    scored = _watchlist_potential_scored_rows(
+        portfolio,
+        enriched,
+        snapshot=snapshot,
+        settings=settings,
+        base_mss=base_mss,
+    )
     if not scored:
         return ""
-    scored.sort(key=lambda x: x[0], reverse=True)
-    for _, row in scored[:limit]:
-        lines.append(row)
+    lines = ["**观察池潜力**", ""]
+    for score, name, reason, code in scored[:limit]:
+        line = f"潜力 {int(round(score))} · {reason}"
+        lines.append(f"- **{name}** ({code}) — {line}")
     return "\n".join(lines).strip()
 
 

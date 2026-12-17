@@ -2,6 +2,7 @@
 
 雪球（`agent_reach/channels/xueqiu.py`）提供行情报价、搜索与热门股/讨论帖抓取，Cookie 鉴权，
 同 Twitter/XHS 一样遵循 **Cookie-Editor 浏览器导出** 方式（不支持 QR 扫码登录）。
+Cookie **降级链**与 doctor 自愈提示见 [setup-xueqiu.md](../../guides/setup-xueqiu.md)。
 
 ## 配置 Cookie
 
@@ -16,7 +17,8 @@ agent-reach doctor --json
 
 `configure` 没有单独的 `xueqiu-cookies` 子命令（不同于 `twitter-cookies`/`xhs-cookies`），
 Cookie 只能通过 `--from-browser` 自动提取写入 `xueqiu_cookie` 配置项，或手工编辑
-`~/.agent-reach/config.yaml`。
+`~/.agent-reach/config.yaml`；Cloud/cron 可设环境变量 `XUEQIU_COOKIE`。
+`doctor` 在雪球不可用时会打印 Cookie-Editor 步骤（见 setup-xueqiu.md）。
 
 ## 与 daily-run 的关系
 

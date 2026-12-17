@@ -403,6 +403,14 @@ class TestXueqiuChannel:
         import agent_reach.channels.xueqiu as xueqiu_mod
 
         monkeypatch.setattr(xueqiu_mod, "_cookies_initialized", True)
+        monkeypatch.setattr(
+            "agent_reach.channels.xueqiu_hints.credential_state",
+            lambda config=None: {
+                "configured": True,
+                "has_xq_a_token": True,
+                "source": "config.yaml (xueqiu_cookie)",
+            },
+        )
 
         fake_response_data = {
             "data": {
@@ -431,6 +439,14 @@ class TestXueqiuChannel:
         import agent_reach.channels.xueqiu as xueqiu_mod
 
         monkeypatch.setattr(xueqiu_mod, "_cookies_initialized", True)
+        monkeypatch.setattr(
+            "agent_reach.channels.xueqiu_hints.credential_state",
+            lambda config=None: {
+                "configured": True,
+                "has_xq_a_token": True,
+                "source": "config.yaml (xueqiu_cookie)",
+            },
+        )
 
         def raise_error(req, timeout=None):
             raise URLError("connection refused")
@@ -439,6 +455,83 @@ class TestXueqiuChannel:
         status, msg = XueqiuChannel().check()
         assert status == "warn"
         assert "失败" in msg
+        assert "Cookie-Editor" in msg
+        assert "setup-xueqiu.md" in msg
+        assert "XUEQIU_COOKIE" in msg
+
+    def test_check_warn_cookie_editor_when_no_login_cookie(self, monkeypatch):
+        import agent_reach.channels.xueqiu as xueqiu_mod
+
+        monkeypatch.setattr(xueqiu_mod, "_cookies_initialized", True)
+        monkeypatch.setattr(
+            "agent_reach.channels.xueqiu_hints.credential_state",
+            lambda config=None: {
+                "configured": False,
+                "has_xq_a_token": False,
+                "source": "none",
+            },
+        )
+
+        fake_response_data = {
+            "data": {
+                "items": [
+                    {"quote": {"symbol": "SH000001", "name": "上证指数", "current": 3200.0}}
+                ]
+            }
+        }
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def read(self):
+                return json.dumps(fake_response_data).encode()
+
+        monkeypatch.setattr(xueqiu_mod._opener, "open", lambda req, timeout=None: FakeResponse())
+        status, msg = XueqiuChannel().check()
+        assert status == "warn"
+        assert "Cookie-Editor" in msg
+        assert "热股" in msg
+
+    def test_check_warn_when_cookie_missing_xq_a_token(self, monkeypatch):
+        import agent_reach.channels.xueqiu as xueqiu_mod
+
+        monkeypatch.setattr(xueqiu_mod, "_cookies_initialized", True)
+        monkeypatch.setattr(
+            "agent_reach.channels.xueqiu_hints.credential_state",
+            lambda config=None: {
+                "configured": True,
+                "has_xq_a_token": False,
+                "source": "config.yaml (xueqiu_cookie)",
+            },
+        )
+
+        fake_response_data = {
+            "data": {
+                "items": [
+                    {"quote": {"symbol": "SH000001", "name": "上证指数", "current": 3200.0}}
+                ]
+            }
+        }
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def read(self):
+                return json.dumps(fake_response_data).encode()
+
+        monkeypatch.setattr(xueqiu_mod._opener, "open", lambda req, timeout=None: FakeResponse())
+        status, msg = XueqiuChannel().check()
+        assert status == "warn"
+        assert "xq_a_token" in msg
+        assert "chromewebstore.google.com" in msg
 
     # ------------------------------------------------------------------ #
     # get_stock_quote
