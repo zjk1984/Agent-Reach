@@ -164,6 +164,12 @@ def format_executive_block(
         lines.append(closure_line.lstrip("- ").strip())
 
     anomalies = [str(a).strip() for a in (context.get("anomalies") or []) if str(a).strip()]
+    if not anomalies:
+        from agent_reach.daily_run.quote_coverage import portfolio_quote_coverage_executive_anomaly
+
+        cov_anomaly = portfolio_quote_coverage_executive_anomaly(pf.get("portfolio_quote_coverage") or {})
+        if cov_anomaly:
+            anomalies.append(cov_anomaly)
     if anomalies:
         lines.append("**异常:** " + "；".join(anomalies[:4]))
     else:

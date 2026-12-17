@@ -64,18 +64,34 @@ class PanelDataReader:
             except Exception:
                 yield None
 
-    def _holding_row_from_dict(self, h: dict[str, Any]) -> Optional[dict[str, Any]]:
+    def _holding_row_from_dict(
+        self,
+        h: dict[str, Any],
+        enriched: Optional[dict[str, dict[str, Any]]] = None,
+    ) -> Optional[dict[str, Any]]:
+        from agent_reach.daily_run.market_value_stats import _missing_mark_reason
+        from agent_reach.daily_run.quote_coverage import mark_price_from_row
+        from agent_reach.daily_run.snapshot_builder import _normalize_code
+
         shares = int(h.get("shares") or 0)
         if shares <= 0:
             return None
-        price = float(h.get("price") or h.get("cost") or 0.0)
+        enriched = enriched or {}
+        code = _normalize_code(str(h.get("code") or ""))
+        merged = {**h, **enriched.get(code, {})}
         cost = float(h.get("cost") or 0.0)
-        market_val = round(shares * price, 2)
+        mark = mark_price_from_row(merged, enriched)
+        price = float(mark) if mark is not None else 0.0
+        market_val = round(shares * price, 2) if mark is not None else None
         cost_val = round(shares * cost, 2)
-        pnl = round(market_val - cost_val, 2)
-        pnl_pct = round((pnl / cost_val * 100.0) if cost_val > 0 else 0.0, 2)
-        return {
-            "code": str(h.get("code") or ""),
+        pnl = round(market_val - cost_val, 2) if market_val is not None else None
+        pnl_pct = (
+            round((pnl / cost_val * 100.0), 2)
+            if pnl is not None and cost_val > 0
+            else 0.0
+        )
+        row: dict[str, Any] = {
+            "code": code,
             "name": str(h.get("name") or h.get("code") or ""),
             "shares": shares,
             "cost": cost,
@@ -83,17 +99,21 @@ class PanelDataReader:
             "market_value": market_val,
             "unrealized_pnl": pnl,
             "unrealized_pnl_pct": pnl_pct,
-            "change_pct": float(h.get("change_pct") or 0.0),
-            "ma20": float(h.get("ma20") or 0.0),
+            "change_pct": float(merged.get("change_pct") or h.get("change_pct") or 0.0),
+            "ma20": float(merged.get("ma20") or h.get("ma20") or 0.0),
             "days_held": int(h.get("days_held") or 0),
         }
+        if mark is None:
+            row["missing_mark"] = _missing_mark_reason(h, enriched)
+        return row
 
     def get_portfolio_status(self) -> dict[str, Any]:
         """Extract latest portfolio snapshot and holdings."""
         cash = 0.0
-        total = 0.0
+        book_total_stored = 0.0
         as_of = ""
         holdings: list[dict[str, Any]] = []
+        enriched: dict[str, dict[str, Any]] = {}
 
         portfolio_path = self.data_root / "portfolio.json"
         portfolio_data: dict[str, Any] = {}
@@ -104,11 +124,17 @@ class PanelDataReader:
                 if isinstance(loaded, dict):
                     portfolio_data = loaded
                     cash = float(loaded.get("cash") or 0.0)
-                    total = float(loaded.get("total") or 0.0)
+                    book_total_stored = float(loaded.get("total") or 0.0)
                     as_of = str(loaded.get("trade_session_date") or "")
+                    try:
+                        from agent_reach.daily_run.symbols import build_enriched_symbols
+
+                        enriched = build_enriched_symbols({"portfolio": loaded})
+                    except Exception:
+                        enriched = {}
                     for h in loaded.get("holdings") or []:
                         if isinstance(h, dict):
-                            row = self._holding_row_from_dict(h)
+                            row = self._holding_row_from_dict(h, enriched)
                             if row:
                                 holdings.append(row)
             except Exception:
@@ -126,7 +152,7 @@ class PanelDataReader:
                     if snap:
                         if not portfolio_data:
                             cash = float(snap["cash"] or 0.0)
-                            total = float(snap["total"] or 0.0)
+                            book_total_stored = float(snap["total"] or 0.0)
                         as_of = as_of or str(snap["at"] or "")
 
                     if not holdings:
@@ -147,7 +173,8 @@ class PanelDataReader:
                                     "shares": r["shares"],
                                     "cost": r["cost"],
                                     **payload,
-                                }
+                                },
+                                enriched,
                             )
                             if row:
                                 holdings.append(row)
@@ -176,34 +203,86 @@ class PanelDataReader:
                                 h["change_pct"] = float(payload["change_pct"])
                             if payload.get("ma20") is not None:
                                 h["ma20"] = float(payload["ma20"])
-                            h["market_value"] = round(int(h["shares"]) * float(h["price"]), 2)
-                            cost_val = round(int(h["shares"]) * float(h["cost"]), 2)
-                            h["unrealized_pnl"] = round(h["market_value"] - cost_val, 2)
-                            h["unrealized_pnl_pct"] = round(
-                                (h["unrealized_pnl"] / cost_val * 100.0) if cost_val > 0 else 0.0,
-                                2,
-                            )
+                            from agent_reach.daily_run.quote_coverage import mark_price_from_row
+                            from agent_reach.daily_run.snapshot_builder import _normalize_code
+
+                            hc = _normalize_code(str(h.get("code") or ""))
+                            merged_h = {**h, **payload}
+                            mark = mark_price_from_row(merged_h, {hc: payload})
+                            if mark is not None:
+                                h["price"] = float(mark)
+                                h["market_value"] = round(int(h["shares"]) * float(mark), 2)
+                                cost_val = round(int(h["shares"]) * float(h["cost"]), 2)
+                                h["unrealized_pnl"] = round(h["market_value"] - cost_val, 2)
+                                h["unrealized_pnl_pct"] = round(
+                                    (h["unrealized_pnl"] / cost_val * 100.0) if cost_val > 0 else 0.0,
+                                    2,
+                                )
                 except Exception:
                     pass
 
-        market_value = sum(h["market_value"] for h in holdings)
-        if total <= 0.0:
-            total = round(cash + market_value, 2)
-        cash_ratio = round((cash / total * 100.0) if total > 0 else 0.0, 1)
+        from agent_reach.daily_run.market_value_stats import (
+            build_market_value_snapshot,
+            lifetime_drawdown_pct,
+        )
 
-        total_unrealized_pnl = round(sum(h["unrealized_pnl"] for h in holdings), 2)
+        raw_holdings = portfolio_data.get("holdings") if portfolio_data else None
+        if not raw_holdings and holdings:
+            raw_holdings = [
+                {
+                    "code": h.get("code"),
+                    "name": h.get("name"),
+                    "shares": h.get("shares"),
+                    "cost": h.get("cost"),
+                    "price": h.get("price"),
+                    "change_pct": h.get("change_pct"),
+                    "quote_source": h.get("quote_source"),
+                }
+                for h in holdings
+            ]
+        snap = build_market_value_snapshot(
+            {
+                "cash": cash,
+                "holdings": raw_holdings or [],
+                "total": book_total_stored or portfolio_data.get("total"),
+            },
+            enriched,
+            as_of=as_of,
+        )
+        total = snap.market_value_total
+        market_value = snap.stock_market_value
+        cash_ratio = round(snap.cash_weight_pct or 0.0, 1)
+        drawdown = lifetime_drawdown_pct(total)
+
+        total_unrealized_pnl = round(
+            sum(float(h["unrealized_pnl"]) for h in holdings if h.get("unrealized_pnl") is not None),
+            2,
+        )
         total_cost = sum(h["shares"] * h["cost"] for h in holdings)
         total_pnl_pct = round((total_unrealized_pnl / total_cost * 100.0) if total_cost > 0 else 0.0, 2)
 
+        weight_by_code = {r.code: r.weight_pct for r in snap.holdings}
+        holdings_out: list[dict[str, Any]] = []
+        for h_row in holdings:
+            out = dict(h_row)
+            w = weight_by_code.get(str(out.get("code") or ""))
+            if w is not None:
+                out["weight_pct"] = w
+            holdings_out.append(out)
+
         return {
             "total_equity": total,
+            "book_total_stored": snap.book_total_stored,
+            "book_vs_market_gap": snap.book_vs_market_gap,
             "cash": cash,
             "market_value": round(market_value, 2),
             "cash_ratio": cash_ratio,
             "unrealized_pnl": total_unrealized_pnl,
             "unrealized_pnl_pct": total_pnl_pct,
-            "holdings_count": len(holdings),
-            "holdings": holdings,
+            "holdings_count": len(holdings_out),
+            "holdings": holdings_out,
+            "missing_marks": snap.missing_marks,
+            "drawdown": drawdown,
             "as_of": as_of or datetime.now(timezone.utc).isoformat(),
         }
 
