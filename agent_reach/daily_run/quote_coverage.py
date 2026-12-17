@@ -286,7 +286,9 @@ def enrich_quote_fetch_meta(
 ) -> dict[str, Any]:
     """Attach primary vs fallback source markers for manifest visibility."""
     cfg = settings or {}
-    order = (cfg.get("quote_fetch") or {}).get("sources") or ["eastmoney", "xueqiu", "akshare"]
+    from agent_reach.daily_run.quote_fetch import DEFAULT_QUOTE_SOURCES
+
+    order = (cfg.get("quote_fetch") or {}).get("sources") or list(DEFAULT_QUOTE_SOURCES)
     primary = str(order[0]) if order else "eastmoney"
     sources_used = list(meta.get("sources_used") or fetch_res.sources_used or [])
     fallback_sources = [s for s in sources_used if s and s != primary]
@@ -312,7 +314,9 @@ def enrich_quote_fetch_meta(
 
 def quote_primary_source(settings: Optional[dict[str, Any]] = None) -> str:
     cfg = settings or {}
-    order = (cfg.get("quote_fetch") or {}).get("sources") or ["eastmoney", "xueqiu", "akshare"]
+    from agent_reach.daily_run.quote_fetch import DEFAULT_QUOTE_SOURCES
+
+    order = (cfg.get("quote_fetch") or {}).get("sources") or list(DEFAULT_QUOTE_SOURCES)
     return str(order[0]) if order else "eastmoney"
 
 

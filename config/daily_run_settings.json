@@ -647,7 +647,7 @@
   },
 
   "quote_fetch": {
-    "sources": ["eastmoney", "xueqiu", "akshare"],
+    "sources": ["eastmoney", "xueqiu", "sina", "tencent", "akshare"],
     "max_retries": 2,
     "d1_empty_retry": true,
     "d1_retry_max_attempts": 3,

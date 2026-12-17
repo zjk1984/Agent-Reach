@@ -110,8 +110,8 @@ class TestFetchXueqiuVolume:
             "agent_reach.channels.xueqiu._ensure_cookies",
         ):
             out = _fetch_xueqiu(["600584"], max_retries=0)
-        assert out["600584"]["volume"] == 0.0
-        assert out["600584"]["turnover"] == 0.0
+        assert out.quotes["600584"]["volume"] == 0.0
+        assert out.quotes["600584"]["turnover"] == 0.0
 
     def test_missing_volume_omitted(self):
         mock_channel = MagicMock()
@@ -125,5 +125,5 @@ class TestFetchXueqiuVolume:
             "agent_reach.channels.xueqiu._ensure_cookies",
         ):
             out = _fetch_xueqiu(["600584"], max_retries=0)
-        assert "volume" not in out["600584"]
-        assert "turnover" not in out["600584"]
+        assert "volume" not in out.quotes["600584"]
+        assert "turnover" not in out.quotes["600584"]
