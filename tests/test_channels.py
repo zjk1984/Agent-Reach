@@ -33,6 +33,7 @@ class TestChannelRegistry:
         assert "facebook" in names
         assert "instagram" in names
         assert "v2ex" in names
+        assert "douyin" in names
 
 
 class TestOpenCLISiteChannels:
