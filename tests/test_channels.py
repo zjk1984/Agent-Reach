@@ -34,6 +34,7 @@ class TestChannelRegistry:
         assert "instagram" in names
         assert "v2ex" in names
         assert "douyin" in names
+        assert "weibo" in names
 
 
 class TestOpenCLISiteChannels:
