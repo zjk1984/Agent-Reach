@@ -36,4 +36,8 @@ def channel_envelope(
         "fetched_at": fetched_at or fetched_at_shanghai_iso(),
         "items": items,
         "error": error,
+<<<<<<< HEAD
     }
+=======
+    }
+>>>>>>> origin/cursor/add-gzh-channel-ab0c
