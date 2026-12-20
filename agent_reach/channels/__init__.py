@@ -10,6 +10,7 @@ from .base import Channel
 from .bilibili import BilibiliChannel
 from .exa_search import ExaSearchChannel
 from .facebook import FacebookChannel
+from .gzh import GzhChannel
 from .github import GitHubChannel
 from .instagram import InstagramChannel
 from .linkedin import LinkedInChannel
@@ -24,6 +25,7 @@ from .xueqiu import XueqiuChannel
 from .youtube import YouTubeChannel
 
 ALL_CHANNELS: List[Channel] = [
+    GzhChannel(),
     GitHubChannel(),
     TwitterChannel(),
     YouTubeChannel(),
