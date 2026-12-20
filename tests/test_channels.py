@@ -33,12 +33,9 @@ class TestChannelRegistry:
         assert "facebook" in names
         assert "instagram" in names
         assert "v2ex" in names
-<<<<<<< HEAD
         assert "douyin" in names
         assert "weibo" in names
-=======
         assert "gzh" in names
->>>>>>> origin/cursor/add-gzh-channel-ab0c
 
 
 class TestOpenCLISiteChannels:
