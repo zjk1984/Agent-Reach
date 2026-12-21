@@ -1249,6 +1249,19 @@
       "enabled": true,
       "max_per_sector": 2
     },
+    "liquidity_gate": {
+      "enabled": true,
+      "min_turnover_cny": 120000000,
+      "missing_turnover": "reject"
+    },
+    "close_refresh_lag": {
+      "enabled": true,
+      "max_replacements_per_close": 2,
+      "min_days_in_pool": 3
+    },
+    "sold_recycle_entry_gates": {
+      "enabled": true
+    },
     "potential_score": {
       "enabled": true,
       "weight_mainline": 25,
@@ -1367,6 +1380,12 @@
     "tech_cluster_score_penalty": 2.0,
     "non_tech_score_boost": 2.0,
     "diversify_watchlist_enabled": true,
+    "watchlist_concentration_hard_cap": {
+      "enabled": true,
+      "tech_cluster_max_share": 0.75,
+      "same_sector_max_share": 0.4,
+      "unknown_sector_max_share": 0.2
+    },
     "emotion_cooling_limit_up_delta": -15,
     "emotion_cooling_limit_down_delta": 3,
     "emotion_cooling_macro_veto_bump": 2.0,

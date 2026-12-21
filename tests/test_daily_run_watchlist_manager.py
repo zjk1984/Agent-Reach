@@ -59,6 +59,11 @@ def settings():
     s["watchlist"]["hot_topic_fetch_if_missing"] = False
     s["watchlist"]["announcement_intel_enabled"] = False
     s["watchlist"]["require_affordable_lot"] = False
+    s["watchlist"]["liquidity_gate"] = {"enabled": False}
+    s["watchlist"]["close_refresh_lag"] = {"enabled": False}
+    s["watchlist"]["sold_recycle_entry_gates"] = {"enabled": False}
+    s.setdefault("systemic_risk", {})
+    s["systemic_risk"]["watchlist_concentration_hard_cap"] = {"enabled": False}
     return s
 
 

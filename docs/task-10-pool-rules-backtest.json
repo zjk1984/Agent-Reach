@@ -1,0 +1,34 @@
+{
+  "source": "synthetic:task10_ci_fixture",
+  "snapshot_count": 100,
+  "composition_changes": 99,
+  "methodology": {
+    "return": "equal-weight mean 5-snapshot forward simple return per watchlist member",
+    "rebalance_timing": "each portfolio_snapshot row (close/morning writes)",
+    "missing_data": "synthetic price walk when historical quotes unavailable",
+    "survivorship": "codes only from observed snapshots; no delisted adjustment",
+    "liquidity_gate": {
+      "enabled": true,
+      "min_turnover_cny": 120000000,
+      "missing_turnover": "reject"
+    },
+    "close_refresh_lag": {
+      "enabled": true,
+      "max_replacements_per_close": 2,
+      "min_days_in_pool": 3
+    },
+    "hard_cap": {
+      "enabled": true,
+      "tech_cluster_max_share": 0.75,
+      "same_sector_max_share": 0.4,
+      "unknown_sector_max_share": 0.2
+    }
+  },
+  "headline": {
+    "old_pool_mean_fwd5": 0.00501,
+    "new_rules_mean_fwd5": 0.00501,
+    "delta": -0.0,
+    "old_n": 475,
+    "new_n": 284
+  }
+}

@@ -57,6 +57,7 @@ class WatchlistAdjustResult:
     changes: list[WatchlistChange] = field(default_factory=list)
     message: str = ""
     unchanged_reasons: list[str] = field(default_factory=list)
+    pool_entry_rejections: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -66,6 +67,8 @@ class WatchlistAdjustResult:
         }
         if self.unchanged_reasons:
             out["unchanged_reasons"] = list(self.unchanged_reasons)
+        if self.pool_entry_rejections:
+            out["pool_entry_rejections"] = list(self.pool_entry_rejections)
         return out
 
 
@@ -445,6 +448,9 @@ def watchlist_adjust_result_from_dict(data: dict[str, Any]) -> WatchlistAdjustRe
         changes=changes,
         message=str(data.get("message") or ""),
         unchanged_reasons=list(data.get("unchanged_reasons") or []),
+        pool_entry_rejections=[
+            dict(r) for r in (data.get("pool_entry_rejections") or []) if isinstance(r, dict)
+        ],
     )
 
 
@@ -492,6 +498,8 @@ def watchlist_adjust_manifest_summary(
     }
     if result.unchanged_reasons:
         out["unchanged_reasons"] = list(result.unchanged_reasons)
+    if result.pool_entry_rejections:
+        out["pool_entry_rejections"] = list(result.pool_entry_rejections)
     pf = portfolio if portfolio is not None else (result.portfolio or None)
     if settings is not None and pf:
         out.update(watchlist_floor_metrics(pf, settings))
@@ -529,6 +537,15 @@ def adjust_watchlist(
     pf = copy_portfolio(portfolio)
     enriched = build_enriched_symbols(snapshot)
     changes: list[WatchlistChange] = []
+    pool_rejections: list[dict[str, Any]] = []
+    from agent_reach.daily_run.watchlist_pool_rules import (
+        parse_as_of_date,
+        pool_entry_rejection_reason,
+        sold_recycle_entry_gates_enabled,
+        stamp_pool_added_at,
+    )
+
+    as_of_date = parse_as_of_date(snapshot)
     if watchlist_intel_enabled(settings):
         from agent_reach.daily_run.watchlist_intel import collect_watchlist_intel
 
@@ -565,14 +582,37 @@ def adjust_watchlist(
             if unique_symbol_count(pf) >= max_total_symbols(settings):
                 break
             name = str(item.get("name") or code)
-            pf.setdefault("watchlist", []).append(
+            row = enriched.get(code, {})
+            sector = _sector_for_candidate({"code": code, "name": name}, settings)
+            if sold_recycle_entry_gates_enabled(settings):
+                gate_reason = pool_entry_rejection_reason(
+                    pf=pf,
+                    enriched_row={**item, **row},
+                    sector=sector,
+                    held_codes=held_codes,
+                    settings=settings,
+                )
+                if gate_reason:
+                    pool_rejections.append(
+                        {
+                            "code": code,
+                            "name": name,
+                            "source": "sold_recycle",
+                            "reason": gate_reason,
+                        }
+                    )
+                    continue
+            entry = stamp_pool_added_at(
                 {
                     "code": code,
                     "name": name,
                     "source": "sold_recycle",
                     "reason": "盘中卖出，收盘复盘回收入观察池",
-                }
+                    "sector": sector,
+                },
+                as_of=as_of_date,
             )
+            pf.setdefault("watchlist", []).append(entry)
             changes.append(
                 WatchlistChange("add", code, name, "盘中卖出，收盘复盘回收入观察池")
             )
@@ -630,7 +670,9 @@ def adjust_watchlist(
                 WatchlistChange("remove", code, str(w.get("name", code)), drop_reason)
             )
             continue
-        if watchlist_require_affordable_lot(settings) and w.get("source") != "sold_recycle":
+        recycle_gates = sold_recycle_entry_gates_enabled(settings)
+        skip_affordable_for_recycle = w.get("source") == "sold_recycle" and not recycle_gates
+        if watchlist_require_affordable_lot(settings) and not skip_affordable_for_recycle:
             affordable, budget_reason = watchlist_candidate_affordable(
                 pf, enriched, settings, code
             )
@@ -670,6 +712,8 @@ def adjust_watchlist(
             held_codes=held_codes,
             base_mss=base_mss,
             pnl_overview=pnl_overview,
+            pool_rejections=pool_rejections,
+            as_of_date=as_of_date,
         )
 
     # Morning: optionally add candidates from config
@@ -685,6 +729,8 @@ def adjust_watchlist(
             enriched=enriched,
             base_mss=base_mss,
             pnl_overview=pnl_overview,
+            pool_rejections=pool_rejections,
+            as_of_date=as_of_date,
         )
         _fill_watchlist_to_min(
             pf,
@@ -695,6 +741,8 @@ def adjust_watchlist(
             held_codes=held_codes,
             base_mss=base_mss,
             pnl_overview=pnl_overview,
+            pool_rejections=pool_rejections,
+            as_of_date=as_of_date,
         )
 
     if phase == "close":
@@ -716,6 +764,8 @@ def adjust_watchlist(
             held_codes=held_codes,
             base_mss=base_mss,
             pnl_overview=pnl_overview,
+            pool_rejections=pool_rejections,
+            as_of_date=as_of_date,
         )
 
     # Trim to watchlist max (non-held count)
@@ -753,6 +803,8 @@ def adjust_watchlist(
             held_codes=held_codes,
             base_mss=base_mss,
             pnl_overview=pnl_overview,
+            pool_rejections=pool_rejections,
+            as_of_date=as_of_date,
         )
 
     if phase == "close" and close_weak_rotation_enabled(settings):
@@ -765,6 +817,8 @@ def adjust_watchlist(
             held_codes=held_codes,
             base_mss=base_mss,
             pnl_overview=pnl_overview,
+            pool_rejections=pool_rejections,
+            as_of_date=as_of_date,
         )
 
     _enforce_watchlist_sector_diversification(
@@ -809,6 +863,7 @@ def adjust_watchlist(
             portfolio=pf,
             message=f"观察池无变更 — {detail}",
             unchanged_reasons=unchanged,
+            pool_entry_rejections=pool_rejections,
         )
 
     return WatchlistAdjustResult(
@@ -816,6 +871,7 @@ def adjust_watchlist(
         portfolio=pf,
         changes=changes,
         message=f"观察池调整 {len(changes)} 项（{phase}）",
+        pool_entry_rejections=pool_rejections,
     )
 
 
@@ -1293,30 +1349,89 @@ def _refresh_close_watchlist_from_hot_topics(
     held_codes: set[str],
     base_mss: float,
     pnl_overview: Optional[dict[str, Any]] = None,
+    pool_rejections: Optional[list[dict[str, Any]]] = None,
+    as_of_date: Optional[Any] = None,
 ) -> None:
-    """Rebuild watchlist each close from latest hot topics + sector_pools."""
+    """Refresh watchlist at close; respects close_refresh_lag (max swaps + min days)."""
+    from datetime import date
+
+    from agent_reach.daily_run.watchlist_pool_rules import (
+        close_refresh_lag_cfg,
+        close_refresh_removal_allowed,
+        parse_as_of_date,
+        pool_entry_rejection_reason,
+        sold_recycle_entry_gates_enabled,
+    )
+
     hot_titles = _hot_titles_for_adjust(snapshot, pf, settings)
-    preserved: list[dict[str, Any]] = []
+    lag_cfg = close_refresh_lag_cfg(settings)
+    day = as_of_date if isinstance(as_of_date, date) else parse_as_of_date(snapshot)
+    rejections = pool_rejections if pool_rejections is not None else []
+
+    refresh_reason = "收盘按最新热点刷新，移出观察池"
+    removable: list[tuple[float, dict[str, Any]]] = []
     for w in pf.get("watchlist") or []:
         code = _normalize_code(str(w.get("code", "")))
         if not code or code in held_codes:
             continue
-        if w.get("source") == "sold_recycle":
-            preserved.append(_enrich_watchlist_entry(w, settings))
-            continue
-        refresh_reason = "收盘按最新热点刷新，移出观察池"
-        if not _can_remove_watchlist_entry(pf, held_codes, settings, refresh_reason):
-            preserved.append(_enrich_watchlist_entry(w, settings))
-            continue
-        changes.append(
-            WatchlistChange(
-                "remove",
-                code,
-                str(w.get("name", code)),
-                refresh_reason,
-                sector=str(w.get("sector") or ""),
+        entry = _enrich_watchlist_entry(w, settings)
+        if w.get("source") == "sold_recycle" and sold_recycle_entry_gates_enabled(settings):
+            row = {**entry, **enriched.get(code, {})}
+            sector = _watchlist_entry_sector(entry, settings, enriched)
+            gate = pool_entry_rejection_reason(
+                pf=pf,
+                enriched_row=row,
+                sector=sector,
+                held_codes=held_codes,
+                settings=settings,
             )
+            if gate:
+                rejections.append(
+                    {"code": code, "name": str(w.get("name", code)), "source": "sold_recycle", "reason": gate}
+                )
+                if _can_remove_watchlist_entry(pf, held_codes, settings, gate):
+                    removable.append((-1.0, w))
+                continue
+        allowed, _ = close_refresh_removal_allowed(w, as_of=day, settings=settings)
+        if not allowed:
+            continue
+        if not _can_remove_watchlist_entry(pf, held_codes, settings, refresh_reason):
+            continue
+        score = _watchlist_entry_potential_score(
+            entry,
+            enriched=enriched,
+            settings=settings,
+            base_mss=base_mss,
+            snapshot=snapshot,
         )
+        removable.append((score, w))
+
+    removable.sort(key=lambda x: x[0])
+    max_swap = (
+        len(removable)
+        if not lag_cfg.get("enabled")
+        else min(int(lag_cfg.get("max_replacements_per_close") or 0), len(removable))
+    )
+    remove_codes = {_normalize_code(str(w.get("code", ""))) for _, w in removable[:max_swap]}
+
+    preserved: list[dict[str, Any]] = []
+    for w in pf.get("watchlist") or []:
+        code = _normalize_code(str(w.get("code", "")))
+        if not code or code in held_codes:
+            preserved.append(_enrich_watchlist_entry(w, settings))
+            continue
+        if code in remove_codes:
+            changes.append(
+                WatchlistChange(
+                    "remove",
+                    code,
+                    str(w.get("name", code)),
+                    refresh_reason,
+                    sector=str(w.get("sector") or ""),
+                )
+            )
+            continue
+        preserved.append(_enrich_watchlist_entry(w, settings))
 
     pf["watchlist"] = preserved
     from agent_reach.daily_run.berkshire.config import berkshire_enabled
@@ -1351,6 +1466,8 @@ def _refresh_close_watchlist_from_hot_topics(
         hot_titles=hot_titles,
         candidate_order=ranked,
         pnl_overview=pnl_overview,
+        pool_rejections=rejections,
+        as_of_date=day,
     )
 
 
@@ -1368,9 +1485,20 @@ def _add_candidates(
     hot_titles: Optional[list[str]] = None,
     candidate_order: Optional[list[dict[str, Any]]] = None,
     pnl_overview: Optional[dict[str, Any]] = None,
+    pool_rejections: Optional[list[dict[str, Any]]] = None,
+    as_of_date: Optional[Any] = None,
 ) -> None:
-    from agent_reach.daily_run.pnl_execution_guard import watchlist_remove_low_win_rate_reason
+    from datetime import date
 
+    from agent_reach.daily_run.pnl_execution_guard import watchlist_remove_low_win_rate_reason
+    from agent_reach.daily_run.watchlist_pool_rules import (
+        parse_as_of_date,
+        pool_entry_rejection_reason,
+        stamp_pool_added_at,
+    )
+
+    rejections = pool_rejections if pool_rejections is not None else []
+    day = as_of_date if isinstance(as_of_date, date) else parse_as_of_date(snapshot)
     titles = hot_titles if hot_titles is not None else _hot_titles_for_adjust(snapshot, pf, settings)
     if candidate_order is not None:
         candidates = list(candidate_order)
@@ -1468,14 +1596,34 @@ def _add_candidates(
             enriched=enriched,
         ):
             continue
-        entry = _watchlist_entry_from_candidate(
-            cand,
-            settings=settings,
-            hot_titles=titles,
-            default_reason=reason,
-            snapshot=snapshot,
+        gate_reason = pool_entry_rejection_reason(
+            pf=pf,
             enriched_row=row,
-            base_mss=base_mss,
+            sector=sector,
+            held_codes=held_codes,
+            settings=settings,
+        )
+        if gate_reason:
+            rejections.append(
+                {
+                    "code": code,
+                    "name": str(cand.get("name", code)),
+                    "source": str(cand.get("source") or "candidate"),
+                    "reason": gate_reason,
+                }
+            )
+            continue
+        entry = stamp_pool_added_at(
+            _watchlist_entry_from_candidate(
+                cand,
+                settings=settings,
+                hot_titles=titles,
+                default_reason=reason,
+                snapshot=snapshot,
+                enriched_row=row,
+                base_mss=base_mss,
+            ),
+            as_of=day,
         )
         pf.setdefault("watchlist", []).append(entry)
         changes.append(
@@ -1536,6 +1684,8 @@ def _rotate_close_weak_watchlist(
     held_codes: set[str],
     base_mss: float,
     pnl_overview: Optional[dict[str, Any]] = None,
+    pool_rejections: Optional[list[dict[str, Any]]] = None,
+    as_of_date: Optional[Any] = None,
 ) -> None:
     """Swap out lowest-potential non-held names for ranked candidates (ambush close hygiene)."""
     max_swap = close_weak_rotation_max(settings)
@@ -1627,6 +1777,8 @@ def _rotate_close_weak_watchlist(
         hot_titles=hot_titles,
         candidate_order=ranked,
         pnl_overview=pnl_overview,
+        pool_rejections=pool_rejections,
+        as_of_date=as_of_date,
     )
     added = _watchlist_only_count(pf, held_codes) - before_add
     if added < len(to_remove) and target_min > 0:
@@ -1639,6 +1791,8 @@ def _rotate_close_weak_watchlist(
             held_codes=held_codes,
             base_mss=base_mss,
             pnl_overview=pnl_overview,
+            pool_rejections=pool_rejections,
+            as_of_date=as_of_date,
         )
 
 
@@ -1718,6 +1872,8 @@ def _fill_watchlist_to_min(
     held_codes: set[str],
     base_mss: float,
     pnl_overview: Optional[dict[str, Any]] = None,
+    pool_rejections: Optional[list[dict[str, Any]]] = None,
+    as_of_date: Optional[Any] = None,
 ) -> None:
     target_min = effective_watchlist_min(settings, pf)
     hot_titles = _hot_titles_for_adjust(snapshot, pf, settings)
@@ -1736,6 +1892,8 @@ def _fill_watchlist_to_min(
                 base_mss=base_mss,
                 hot_titles=hot_titles,
                 pnl_overview=pnl_overview,
+                pool_rejections=pool_rejections,
+                as_of_date=as_of_date,
             )
         if _watchlist_only_count(pf, held_codes) == before:
             _add_candidates(
@@ -1749,6 +1907,8 @@ def _fill_watchlist_to_min(
                 enriched=enriched,
                 base_mss=base_mss,
                 pnl_overview=pnl_overview,
+                pool_rejections=pool_rejections,
+                as_of_date=as_of_date,
             )
         if _watchlist_only_count(pf, held_codes) == before:
             break

@@ -31,6 +31,12 @@ _SYSTEMIC_NEUTRAL: dict[str, Any] = {
     "tech_cluster_score_penalty": 2.0,
     "non_tech_score_boost": 2.0,
     "diversify_watchlist_enabled": True,
+    "watchlist_concentration_hard_cap": {
+        "enabled": True,
+        "tech_cluster_max_share": 0.75,
+        "same_sector_max_share": 0.4,
+        "unknown_sector_max_share": 0.2,
+    },
     "emotion_cooling_limit_up_delta": -15,
     "emotion_cooling_limit_down_delta": 3,
     "emotion_cooling_macro_veto_bump": 2.0,
