@@ -73,11 +73,13 @@ class TestSectorHardCap:
             "watchlist": [
                 {"code": "603986", "sector": "存储"},
                 {"code": "688012", "sector": "半导体"},
+                {"code": "300308", "sector": "光通信"},
+                {"code": "601138", "sector": "AI算力"},
             ],
         }
         reason = sector_hard_cap_reason(
             pf,
-            sector="光通信",
+            sector="面板",
             held_codes=set(),
             settings=pool_rules_settings,
             is_tech=True,
