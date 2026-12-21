@@ -59,6 +59,11 @@ def settings():
     s["watchlist"]["hot_topic_fetch_if_missing"] = False
     s["watchlist"]["announcement_intel_enabled"] = False
     s["watchlist"]["require_affordable_lot"] = False
+    s["watchlist"]["liquidity_gate"] = {"enabled": False}
+    s["watchlist"]["close_refresh_lag"] = {"enabled": False}
+    s["watchlist"]["sold_recycle_entry_gates"] = {"enabled": False}
+    s.setdefault("systemic_risk", {})
+    s["systemic_risk"]["watchlist_concentration_hard_cap"] = {"enabled": False}
     return s
 
 
@@ -246,7 +251,13 @@ class TestWatchlistPolicy:
         assert any(r in md0 for r in unchanged.unchanged_reasons)
         assert close_weak_rotation_max({}) == 1
 
-    def test_close_reorders_by_change_pct(self, portfolio, snapshot, settings):
+    def test_close_reorders_by_change_pct(self, portfolio, snapshot, settings, monkeypatch):
+        monkeypatch.setattr(
+            "agent_reach.daily_run.quote_fetch.fetch_quotes_map",
+            lambda codes, config=None, *, settings=None: __import__(
+                "agent_reach.daily_run.quote_fetch", fromlist=["QuoteFetchResult"]
+            ).QuoteFetchResult(quotes={}),
+        )
         settings["watchlist"]["close_reorder_by_performance"] = True
         settings["watchlist"]["min_size"] = 0
         snapshot["watchlist"] = [

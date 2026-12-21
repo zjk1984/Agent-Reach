@@ -158,6 +158,11 @@ def test_refill_watchlist_single_shot_adds_multiple(monkeypatch):
     settings.setdefault("watchlist", {})
     settings["watchlist"]["min_size"] = 5
     settings["watchlist"]["auto_adjust_enabled"] = True
+    settings["watchlist"]["liquidity_gate"] = {"enabled": False}
+    settings["watchlist"]["close_refresh_lag"] = {"enabled": False}
+    settings["watchlist"]["sold_recycle_entry_gates"] = {"enabled": False}
+    settings.setdefault("systemic_risk", {})
+    settings["systemic_risk"]["watchlist_concentration_hard_cap"] = {"enabled": False}
     settings["watchlist"]["candidates"] = [
         {"code": "600000", "name": "浦发银行"},
         {"code": "600519", "name": "贵州茅台"},

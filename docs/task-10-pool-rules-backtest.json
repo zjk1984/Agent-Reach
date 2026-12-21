@@ -1,0 +1,42 @@
+{
+  "source": "prod portfolio_snapshots: ~/.agent-reach/daily_run/daily_run.db (114 rows, 2026-08-25..2026-12-21, 15 codes); Sina daily close; turnover estimate volume_shares*close (eastmoney push2his unavailable on worker)",
+  "snapshot_count": 114,
+  "date_range": {
+    "start": "2026-08-25",
+    "end": "2026-12-21"
+  },
+  "unique_codes": 15,
+  "composition_changes": 66,
+  "methodology": {
+    "return": "per-snapshot equal-weight mean 5-session forward close return (Sina daily close)",
+    "turnover": "成交额元 estimated as volume_shares * close on snapshot trading day (or prior latest trading day if missing); not eastmoney push2his",
+    "new_pool_filter": "sequential filter: turnover>=1.2e8; same_sector_share<=0.40; unknown_sector<=0.20; tech_cluster<=0.75 with denom max(5, kept+1)",
+    "rebalance_timing": "each portfolio_snapshots row (at → trading day)",
+    "survivorship": "codes only appearing in snapshots; no delisting adjustment",
+    "counterfactual_note": "no min_size refill after rejections (static filter vs live adjust_watchlist)"
+  },
+  "headline": {
+    "old_n": 394,
+    "old_mean_fwd5": -0.015837,
+    "new_n": 284,
+    "new_mean_fwd5": -0.014496,
+    "delta": 0.001341
+  },
+  "rejections": {
+    "liquidity": 0,
+    "sector_cap": 3,
+    "tech_cap": 110,
+    "unknown_cap": 0,
+    "missing_kline": 0
+  },
+  "interpretation": [
+    "Liquidity gate produced zero historical rejects in this sample (large-cap watchlist only) — guardrail, not the return driver in this window.",
+    "Ex-post improvement (+0.001341 mean fwd-5) is driven mainly by the tech-cluster hard cap (110 tech_cap rejections), not liquidity.",
+    "Both old and new pooled means are negative: sample spans a down window; delta is relative uplift within that window, not absolute alpha."
+  ],
+  "repro": {
+    "worker": "ubuntu private worker ~/cursor/Agent-Reach",
+    "command": "python3 scripts/task10_pool_rules_backtest.py --sqlite ~/.agent-reach/daily_run/daily_run.db -o docs/task-10-pool-rules-backtest.json",
+    "export_command": "python3 scripts/task10_pool_rules_backtest.py --sqlite ~/.agent-reach/daily_run/daily_run.db --export-json docs/task-10-backtest-data/portfolio_snapshots.jsonl"
+  }
+}
