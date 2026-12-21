@@ -133,7 +133,7 @@ def sector_hard_cap_reason(
     if not cfg["enabled"]:
         return None
     rows = _watchlist_only_rows(pf, held_codes=held_codes)
-    total = len(rows) + 1
+    total = max(5, len(rows) + 1)
     if total <= 0:
         return None
     label = _normalize_sector_label(sector)

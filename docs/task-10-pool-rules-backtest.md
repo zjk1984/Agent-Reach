@@ -1,40 +1,51 @@
-# TASK-10 观察池二期规则 — 回测说明
+# TASK-10 观察池二期规则 — 回测（prod 真实数据）
+
+**证据版本**：Leader / ubuntu worker 复现（2026-12-21 CST）。**无** `synthetic:task10_ci_fixture`。
 
 ## 数据来源
 
-| 环境 | 路径 | 说明 |
-|------|------|------|
-| Prod（推荐） | `~/.agent-reach/daily_run/daily_run.db` → `portfolio_snapshots` | 任务审计口径：**101** 条快照、**58** 次 composition 变更（见 Project TASK-08 审计） |
-| CI / 无 DB | `scripts/task10_pool_rules_backtest.py` 内置合成序列 | 结构回放，非 prod 真值 |
-
-运行：
+| 项 | 值 |
+|----|-----|
+| **Snapshots** | prod `portfolio_snapshots` **114** 行，`2026-08-25` … `2026-12-21`，**15** 只代码，**66** 次 composition 变更 |
+| **价格** | **Sina** 日线收盘价 |
+| **成交额** | **估算**：`volume_shares × close`（元）；eastmoney `push2his` 在 worker 不可用，文档与 JSON 均按估算口径 |
 
 ```bash
+# prod / worker 复现
 python3 scripts/task10_pool_rules_backtest.py \
   --sqlite ~/.agent-reach/daily_run/daily_run.db \
   -o docs/task-10-pool-rules-backtest.json
 ```
 
+Cloud VM 无 prod 快照时请用 `--export-json` 在 worker 导出后 `--jsonl` 跑回测（见脚本 `--help`）。
+
 ## 方法论
 
-- **收益定义**：每个快照日、每只观察池成员 **5 个快照步长** 的简单价格 forward return（合成序列上用 0.1%/步随机游走；prod 上应换为日线收盘价或 manifest 内 `change_pct` 累积）。
-- **再平衡时点**：`portfolio_snapshots` 各行时间戳（对应 close/morning 写库）。
-- **新规则池**：对每行 watchlist 按入池顺序做 **counterfactual 过滤**（`pool_entry_rejection_reason`：流动性 + 板块/科技链硬顶）。
-- **旧规则池**：快照内原始 watchlist，不做滤除。
-- **缺失数据**：成交额缺失按 `liquidity_gate.missing_turnover=reject`；无历史价时用合成 walk（prod 跑数时应用东财/缓存 K 线）。
-- **幸存者偏差**：仅出现在快照中的代码，不做退市补全。
+- **收益**：每个快照日，对当时观察池成员求 **等权** 平均 **5 个交易日** forward **收盘价** 收益。
+- **新规则池**：按池内顺序做 sequential counterfactual 过滤（非 live 补池）：
+  - `turnover >= 1.2e8`（快照交易日或最近前一交易日成交额估算）
+  - 单板块占比 ≤ **0.40**；未分类 ≤ **0.20**
+  - 科技链占比 ≤ **0.75**，分母 **`max(5, kept+1)`**
+- **幸存者**：仅快照中出现过的代码；无退市补全。
+- **与 live 差异**：本回测**不**模拟 `min_size` 补位；拒收后不会回填候选。
 
-## 参数依据（repo 默认）
+## 结果（headline）
 
-| 开关 | 默认值 | 依据 |
-|------|--------|------|
-| `liquidity_gate.min_turnover_cny` | **1.2e8** | 对齐 `deploy_signal.liquidity_mid_cny`（2e8）略下修； ambush 候选池日成交额多在 **1–3 亿** band（低于 1.2e8 多为小盘/缩量，与「可埋伏但可交易」目标不符） |
-| `close_refresh_lag.max_replacements_per_close` | **2** | 与 prod `close_weak_rotation_max` 同量级，避免收盘热点 **整池替换** |
-| `close_refresh_lag.min_days_in_pool` | **3** | ≥ 3 个交易日再允许热点刷新踢出（无 `pool_added_at` 的 legacy 行视为已满足驻留，避免一次性洗牌） |
-| `watchlist_concentration_hard_cap.tech_cluster_max_share` | **0.75** | 高于软警告 0.70，硬顶只拦更极端科技堆叠 |
-| `same_sector_max_share` | **0.40** | min_size=5 时同板块最多 **2** 只，与 `sector_diversification.max_per_sector=2` 一致 |
-| `unknown_sector_max_share` | **0.20** | 未分类单独计数，禁止静默忽略 |
+| 指标 | 旧池 | 新规则池 | Δ |
+|------|------|----------|---|
+| 样本条数 n | 394 | 284 | — |
+| mean fwd-5 | **-0.015837** | **-0.014496** | **+0.001341** |
 
-## 本轮 CI 摘要（合成源）
+**拒收计数**：liquidity **0** · sector_cap **3** · tech_cap **110** · unknown_cap **0** · missing_kline **0**
 
-见同目录 `task-10-pool-rules-backtest.json` 中 `headline`。Prod 拉数后替换该 JSON 并更新 `source` 字段为 `sqlite:...`。
+完整机器可读：`docs/task-10-pool-rules-backtest.json`。
+
+## 解读（合入门槛必选）
+
+1. **流动性门槛** 在本样本 **0 次**拒收（观察池以大市值为主）——是 **护栏**，不是本期收益差的主要来源。
+2. 相对改善（+0.001341）主要来自 **科技链硬顶**（110 次 tech_cap），而非流动性。
+3. 旧池与新池 **平均 forward 收益均为负**：样本处于 **下跌窗口**；Δ 仅表示在同等环境下的相对缓解，**非**绝对正 alpha。
+
+## 开关默认
+
+Repo `config/daily_run_settings.json` 四类 TASK-10 开关默认 **true**；prod 启用见 `docs/task-10-prod-enable-playbook.md`。
