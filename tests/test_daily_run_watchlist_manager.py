@@ -251,7 +251,13 @@ class TestWatchlistPolicy:
         assert any(r in md0 for r in unchanged.unchanged_reasons)
         assert close_weak_rotation_max({}) == 1
 
-    def test_close_reorders_by_change_pct(self, portfolio, snapshot, settings):
+    def test_close_reorders_by_change_pct(self, portfolio, snapshot, settings, monkeypatch):
+        monkeypatch.setattr(
+            "agent_reach.daily_run.quote_fetch.fetch_quotes_map",
+            lambda codes, config=None, *, settings=None: __import__(
+                "agent_reach.daily_run.quote_fetch", fromlist=["QuoteFetchResult"]
+            ).QuoteFetchResult(quotes={}),
+        )
         settings["watchlist"]["close_reorder_by_performance"] = True
         settings["watchlist"]["min_size"] = 0
         snapshot["watchlist"] = [
