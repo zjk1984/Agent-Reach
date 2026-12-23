@@ -9,23 +9,32 @@ from pathlib import Path
 import pytest
 
 from agent_reach.daily_run.playbook_contract_guard import (
+    auto_total_stock_weight_cap_pct,
     playbook_contract_active,
     playbook_contract_buy_block,
+    playbook_contract_cap_buy_shares,
     playbook_contract_sell_block,
+    resolve_single_name_weight_ceiling_pct,
     resolve_symbol_contract,
     stock_weight_pct,
+    watchlist_pool_codes,
 )
+from agent_reach.daily_run.settings import validate_settings
 
 
 @pytest.fixture
 def playbook_settings():
     return {
+        "finance_close": {
+            "max_position_pct": 35,
+            "min_cash_pct": 5,
+            "max_gross_exposure_pct": 100,
+        },
         "playbook_contract": {
             "enabled": True,
             "require_morning_handoff": True,
-            "total_stock_weight_cap_pct": 37.0,
+            "total_stock_weight_cap_pct": None,
             "target_tolerance_pp": 2.0,
-            "watchlist_buy_codes": ["603986"],
             "hard_stop_prices": {"002583": 8.0},
             "symbols": {
                 "688008": {"block_add": True, "target_weight_pct": 19.0},
@@ -34,6 +43,8 @@ def playbook_settings():
             },
         },
         "trading": {"commission_rate": 0.0015},
+        "thresholds": {"min_cash_ratio": 0.05, "max_snapshot_age_hours": 24},
+        "mss_weights": {},
         "position": {"deploy_ratio": 0.25, "max_position_pct": 25.0},
     }
 
@@ -239,26 +250,39 @@ def test_sell_allowed_at_hard_stop(playbook_settings):
     assert block is None
 
 
-def test_weight_ceiling_blocks_over_target(playbook_settings, morning_handoff):
+def test_weight_ceiling_downsizes_instead_of_whole_order_block(playbook_settings, morning_handoff):
     playbook_settings["playbook_contract"]["symbols"]["002415"]["block_add"] = False
     playbook_settings["position"] = {"deploy_ratio": 0.25, "max_position_pct": 50.0}
-    playbook_settings["trading"] = {"commission_rate": 0.0015, "min_cash_ratio": 0.0}
+    playbook_settings["trading"] = {"commission_rate": 0.0015}
+    playbook_settings["thresholds"]["min_cash_ratio"] = 0.0
+    playbook_settings["playbook_contract"]["symbols"]["002415"].pop("max_weight_pct", None)
     portfolio = {
         "total": 103_000,
         "cash": 57_000,
         "holdings": [
-            {"code": "002415", "name": "海康", "shares": 400, "price": 32.58, "cost": 32.57},
+            {"code": "002415", "name": "海康", "shares": 200, "price": 32.58, "cost": 32.57},
         ],
     }
     snapshot = {"code": "002415", "name": "海康威视", "price": 33.23}
-    block = playbook_contract_buy_block(
+    enriched = {"002415": {"code": "002415", "price": 33.23}}
+    size = playbook_contract_cap_buy_shares(
         settings=playbook_settings,
         portfolio=portfolio,
         snapshot=snapshot,
+        enriched=enriched,
         code="002415",
+        requested_shares=500,
+        price=33.23,
+        session_active=True,
     )
-    assert block is not None
-    assert block.block_kind == "playbook_weight_ceiling"
+    assert size.block is None
+    assert size.shares > 0
+    assert size.shares < 500
+    ceiling = resolve_single_name_weight_ceiling_pct(
+        resolve_symbol_contract("002415", settings=playbook_settings),
+        settings=playbook_settings,
+    )
+    assert ceiling == pytest.approx(15.0)
 
 
 def test_watchlist_on_snapshot_root_allows_new_buy(playbook_settings, morning_handoff):
@@ -288,22 +312,68 @@ def test_watchlist_on_snapshot_root_allows_new_buy(playbook_settings, morning_ha
     assert block is None
 
 
-def test_total_cap_blocks_when_stock_weight_high(playbook_settings):
-    from agent_reach.daily_run.playbook_contract_guard import _project_stock_weight_after_buy
+def test_total_cap_auto_from_finance_close(playbook_settings):
+    assert auto_total_stock_weight_cap_pct(playbook_settings) == pytest.approx(95.0)
 
-    current = stock_weight_pct(
-        {
-            "total": 100_000,
-            "cash": 40_000,
-            "holdings": [{"code": "688008", "shares": 100, "price": 220.0}],
-        }
+
+def test_empty_watchlist_pool_blocks_new_buy(playbook_settings, morning_handoff):
+    portfolio = {"total": 100_000, "cash": 90_000, "holdings": []}
+    snapshot = {"code": "002236", "price": 15.0, "watchlist": []}
+    assert watchlist_pool_codes(portfolio, snapshot) == []
+    block = playbook_contract_buy_block(
+        settings=playbook_settings,
+        portfolio=portfolio,
+        snapshot=snapshot,
+        code="002236",
     )
-    assert current > 20.0
-    post = _project_stock_weight_after_buy(
-        {"total": 100_000, "cash": 40_000, "holdings": [{"code": "688008", "shares": 100, "price": 220.0}]},
+    assert block is not None
+    assert block.block_kind == "playbook_empty_pool"
+
+
+def test_headroom_below_one_lot_rejects_with_reason(playbook_settings, morning_handoff):
+    playbook_settings["playbook_contract"]["total_stock_weight_cap_pct"] = 23.0
+    portfolio = {
+        "total": 100_000,
+        "cash": 30_000,
+        "holdings": [{"code": "688008", "shares": 100, "price": 220.0}],
+    }
+    enriched = {"688008": {"code": "688008", "price": 220.0}}
+    size = playbook_contract_cap_buy_shares(
+        settings=playbook_settings,
+        portfolio=portfolio,
+        snapshot={"watchlist": [{"code": "688008"}]},
+        enriched=enriched,
         code="688008",
+        requested_shares=200,
         price=220.0,
-        buy_shares=100,
-        buy_notional=22_000.0,
+        session_active=True,
     )
-    assert post is not None and post > playbook_settings["playbook_contract"]["total_stock_weight_cap_pct"]
+    assert size.block is not None
+    assert size.block.block_kind == "playbook_headroom_lot"
+    assert "不足一手" in size.block.reason
+
+
+def test_single_name_hard_cap_never_above_finance_close(playbook_settings):
+    contract = resolve_symbol_contract("002415", settings=playbook_settings)
+    ceiling = resolve_single_name_weight_ceiling_pct(contract, settings=playbook_settings)
+    assert ceiling <= 35.0
+    assert ceiling == pytest.approx(13.0)
+    playbook_settings["playbook_contract"]["symbols"]["002415"].pop("max_weight_pct", None)
+    contract2 = resolve_symbol_contract("002415", settings=playbook_settings)
+    assert resolve_single_name_weight_ceiling_pct(contract2, settings=playbook_settings) == pytest.approx(15.0)
+
+
+def test_validate_settings_rejects_cap_above_auto(playbook_settings):
+    bad = dict(playbook_settings)
+    bad["playbook_contract"] = dict(bad["playbook_contract"])
+    bad["playbook_contract"]["total_stock_weight_cap_pct"] = 99.0
+    with pytest.raises(ValueError, match="exceeds risk-framework auto cap"):
+        validate_settings(bad)
+
+
+def test_validate_settings_rejects_symbol_max_above_35(playbook_settings):
+    bad = dict(playbook_settings)
+    bad["playbook_contract"] = dict(bad["playbook_contract"])
+    bad["playbook_contract"]["symbols"] = {"999001": {"max_weight_pct": 40.0}}
+    with pytest.raises(ValueError, match="max_weight_pct"):
+        validate_settings(bad)

@@ -74,6 +74,65 @@ def validate_settings(data: dict[str, Any]) -> None:
         if interval is not None and float(interval) < 0:
             raise ValueError("settings.report.split_push_interval_seconds must be >= 0")
 
+    _validate_playbook_contract(data)
+    _validate_finance_close_red_lines(data)
+
+
+def _validate_finance_close_red_lines(data: dict[str, Any]) -> None:
+    """Jack red lines: do not allow settings to raise finance_close caps above canonical values."""
+    fc = data.get("finance_close")
+    if not isinstance(fc, dict):
+        return
+    max_pos = fc.get("max_position_pct")
+    if max_pos is not None and float(max_pos) > 35.0 + 1e-6:
+        raise ValueError("settings.finance_close.max_position_pct must not exceed 35")
+    min_cash = fc.get("min_cash_pct")
+    if min_cash is not None and float(min_cash) < 5.0 - 1e-6:
+        raise ValueError("settings.finance_close.min_cash_pct must not be below 5")
+
+
+def _validate_playbook_contract(data: dict[str, Any]) -> None:
+    from agent_reach.daily_run.playbook_contract_guard import auto_total_stock_weight_cap_pct
+
+    pb = data.get("playbook_contract")
+    if pb is not None and not isinstance(pb, dict):
+        raise ValueError("settings.playbook_contract must be an object")
+    if not isinstance(pb, dict):
+        return
+
+    auto_cap = auto_total_stock_weight_cap_pct(data)
+    explicit = pb.get("total_stock_weight_cap_pct")
+    if explicit is not None:
+        try:
+            val = float(explicit)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("settings.playbook_contract.total_stock_weight_cap_pct must be a number or null") from exc
+        if val > auto_cap + 1e-6:
+            raise ValueError(
+                f"settings.playbook_contract.total_stock_weight_cap_pct {val} "
+                f"exceeds risk-framework auto cap {auto_cap}"
+            )
+
+    finance_max = float((data.get("finance_close") or {}).get("max_position_pct", 35))
+    symbols = pb.get("symbols") or {}
+    if isinstance(symbols, dict):
+        for code, row in symbols.items():
+            if not isinstance(row, dict):
+                continue
+            for key in ("max_weight_pct", "target_weight_pct"):
+                w = row.get(key)
+                if w is None:
+                    continue
+                try:
+                    pct = float(w)
+                except (TypeError, ValueError):
+                    continue
+                if key == "max_weight_pct" and pct > finance_max + 1e-6:
+                    raise ValueError(
+                        f"settings.playbook_contract.symbols.{code}.max_weight_pct "
+                        f"must not exceed finance_close.max_position_pct ({finance_max})"
+                    )
+
 
 def _read_json(path: Path) -> dict[str, Any]:
     with open(path, encoding="utf-8") as f:

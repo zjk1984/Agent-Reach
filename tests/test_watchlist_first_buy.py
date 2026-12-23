@@ -22,14 +22,17 @@ def _portfolio():
 
 def test_watchlist_first_buy_caps_shares_under_total_cap():
     settings = {
+        "finance_close": {"max_position_pct": 35, "min_cash_pct": 5, "max_gross_exposure_pct": 100},
         "playbook_contract": {
             "enabled": True,
-            "total_stock_weight_cap_pct": 37.0,
+            "require_morning_handoff": False,
+            "total_stock_weight_cap_pct": None,
             "watchlist_first_buy_enabled": True,
             "watchlist_first_buy_pct": 3.0,
         },
         "trading": {"commission_rate": 0.0015},
         "thresholds": {"min_cash_ratio": 0.1, "aggressive_entry": 45, "macro_veto": 30},
+        "position": {"deploy_ratio": 0.25, "max_position_pct": 35},
     }
     pf = _portfolio()
     enriched = {

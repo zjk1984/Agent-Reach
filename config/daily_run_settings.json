@@ -422,11 +422,12 @@
     "enabled": true,
     "require_morning_handoff": true,
     "morning_handoff_close_fallback": false,
-    "total_stock_weight_cap_pct": 37.0,
+    "total_stock_weight_cap_pct": null,
+    "total_stock_weight_cap_mode": "auto_risk_framework",
     "target_tolerance_pp": 2.0,
     "watchlist_first_buy_enabled": true,
     "watchlist_first_buy_pct": 3.0,
-    "watchlist_buy_codes": ["603986"],
+    "deploy_ratio_effective_doc": "Jack red line: position.deploy_ratio effective 0.25; playbook_contract does not relax deploy sizing.",
     "block_add_operations": ["持有", "观望"],
     "hard_stop_prices": {
       "002583": 8.0
