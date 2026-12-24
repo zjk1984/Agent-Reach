@@ -428,16 +428,38 @@ def refill_watchlist_to_effective_min(
     )
 
 
+def _non_held_watchlist_count_from_index(
+    kept: list[dict[str, Any]],
+    watchlist: list[dict[str, Any]],
+    index: int,
+    held_codes: set[str],
+) -> int:
+    """Non-held count while iterating removals: kept + current row + not-yet-seen tail."""
+    count = len(kept)
+    for w in watchlist[index:]:
+        code = _normalize_code(str(w.get("code", "")))
+        if code and code not in held_codes:
+            count += 1
+    return count
+
+
 def _can_remove_watchlist_entry(
     pf: dict[str, Any],
     held_codes: set[str],
     settings: dict[str, Any],
     reason: str,
+    *,
+    watchlist_only_count: Optional[int] = None,
 ) -> bool:
     target_min = effective_watchlist_min(settings, pf)
     if target_min <= 0 or watchlist_removal_allowed_below_min(reason):
         return True
-    return _watchlist_only_count(pf, held_codes) > target_min
+    count = (
+        watchlist_only_count
+        if watchlist_only_count is not None
+        else _watchlist_only_count(pf, held_codes)
+    )
+    return count > target_min
 
 
 def watchlist_adjust_result_from_dict(data: dict[str, Any]) -> WatchlistAdjustResult:
@@ -618,8 +640,20 @@ def adjust_watchlist(
             )
 
     # Remove: already held, missing quote, or weak momentum
+    original_watchlist = list(pf.get("watchlist") or [])
     kept: list[dict[str, Any]] = []
-    for w in pf.get("watchlist") or []:
+
+    def _floor_allows_removal(reason: str, idx: int) -> bool:
+        live = _non_held_watchlist_count_from_index(kept, original_watchlist, idx, held_codes)
+        return _can_remove_watchlist_entry(
+            pf,
+            held_codes,
+            settings,
+            reason,
+            watchlist_only_count=live,
+        )
+
+    for idx, w in enumerate(original_watchlist):
         code = _normalize_code(str(w.get("code", "")))
         row = {**w, **enriched.get(code, {})}
         if code in held_codes:
@@ -631,7 +665,7 @@ def adjust_watchlist(
             settings, code, pf, overview=pnl_overview
         )
         if win_rate_reason:
-            if not _can_remove_watchlist_entry(pf, held_codes, settings, win_rate_reason):
+            if not _floor_allows_removal(win_rate_reason, idx):
                 kept.append(dict(w))
                 continue
             changes.append(
@@ -643,7 +677,7 @@ def adjust_watchlist(
 
             neg_reason = watchlist_remove_negative_intel_reason(code, snapshot, settings=settings)
             if neg_reason:
-                if not _can_remove_watchlist_entry(pf, held_codes, settings, neg_reason):
+                if not _floor_allows_removal(neg_reason, idx):
                     kept.append(dict(w))
                     continue
                 changes.append(
@@ -654,7 +688,7 @@ def adjust_watchlist(
         score = _symbol_score(row, base_mss=base_mss, settings=settings, snapshot=snapshot)
         if chg is not None and float(chg) <= -8:
             drop_reason = f"跌幅 {float(chg):.1f}% 过大"
-            if not _can_remove_watchlist_entry(pf, held_codes, settings, drop_reason):
+            if not _floor_allows_removal(drop_reason, idx):
                 kept.append(dict(w))
                 continue
             changes.append(
@@ -663,7 +697,7 @@ def adjust_watchlist(
             continue
         if score < macro_veto:
             drop_reason = f"评分 {score:.0f} 低于否决线"
-            if not _can_remove_watchlist_entry(pf, held_codes, settings, drop_reason):
+            if not _floor_allows_removal(drop_reason, idx):
                 kept.append(dict(w))
                 continue
             changes.append(
@@ -686,7 +720,7 @@ def adjust_watchlist(
                     kept.append(dict(w))
                     continue
                 drop_reason = budget_reason or "单笔预算不足一手，移出观察池"
-                if not _can_remove_watchlist_entry(pf, held_codes, settings, drop_reason):
+                if not _floor_allows_removal(drop_reason, idx):
                     kept.append(dict(w))
                     continue
                 changes.append(
@@ -845,6 +879,8 @@ def adjust_watchlist(
                 )
             )
 
+    below_min_note = _watchlist_below_min_gap_message(pf, settings, held_codes)
+
     if not changes:
         unchanged = _watchlist_unchanged_reasons(
             pf,
@@ -861,7 +897,7 @@ def adjust_watchlist(
         return WatchlistAdjustResult(
             applied=False,
             portfolio=pf,
-            message=f"观察池无变更 — {detail}",
+            message=f"观察池无变更 — {detail}{below_min_note}",
             unchanged_reasons=unchanged,
             pool_entry_rejections=pool_rejections,
         )
@@ -870,7 +906,7 @@ def adjust_watchlist(
         applied=True,
         portfolio=pf,
         changes=changes,
-        message=f"观察池调整 {len(changes)} 项（{phase}）",
+        message=f"观察池调整 {len(changes)} 项（{phase}）{below_min_note}",
         pool_entry_rejections=pool_rejections,
     )
 
@@ -1049,6 +1085,20 @@ def render_watchlist_adjust_markdown(result: WatchlistAdjustResult) -> str:
         lines.append("**重排：**")
         lines.extend(_watchlist_change_lines(reorders, "reorder"))
     return "\n".join(lines)
+
+
+def _watchlist_below_min_gap_message(
+    pf: dict[str, Any],
+    settings: dict[str, Any],
+    held_codes: set[str],
+) -> str:
+    target_min = effective_watchlist_min(settings, pf)
+    if target_min <= 0:
+        return ""
+    non_held = _watchlist_only_count(pf, held_codes)
+    if non_held >= target_min:
+        return ""
+    return f"；观察池非持仓 {non_held}/{target_min}（候选不足未能补满）"
 
 
 def _watchlist_only_count(portfolio: dict[str, Any], held_codes: set[str]) -> int:
@@ -1370,6 +1420,18 @@ def _refresh_close_watchlist_from_hot_topics(
 
     refresh_reason = "收盘按最新热点刷新，移出观察池"
     removable: list[tuple[float, dict[str, Any]]] = []
+    non_held_live = _watchlist_only_count(pf, held_codes)
+    target_min = effective_watchlist_min(settings, pf)
+
+    def _refresh_floor_allows_removal(reason: str) -> bool:
+        return _can_remove_watchlist_entry(
+            pf,
+            held_codes,
+            settings,
+            reason,
+            watchlist_only_count=non_held_live,
+        )
+
     for w in pf.get("watchlist") or []:
         code = _normalize_code(str(w.get("code", "")))
         if not code or code in held_codes:
@@ -1389,13 +1451,13 @@ def _refresh_close_watchlist_from_hot_topics(
                 rejections.append(
                     {"code": code, "name": str(w.get("name", code)), "source": "sold_recycle", "reason": gate}
                 )
-                if _can_remove_watchlist_entry(pf, held_codes, settings, gate):
+                if _refresh_floor_allows_removal(gate):
                     removable.append((-1.0, w))
                 continue
         allowed, _ = close_refresh_removal_allowed(w, as_of=day, settings=settings)
         if not allowed:
             continue
-        if not _can_remove_watchlist_entry(pf, held_codes, settings, refresh_reason):
+        if not _refresh_floor_allows_removal(refresh_reason):
             continue
         score = _watchlist_entry_potential_score(
             entry,
@@ -1412,7 +1474,17 @@ def _refresh_close_watchlist_from_hot_topics(
         if not lag_cfg.get("enabled")
         else min(int(lag_cfg.get("max_replacements_per_close") or 0), len(removable))
     )
-    remove_codes = {_normalize_code(str(w.get("code", ""))) for _, w in removable[:max_swap]}
+    if target_min > 0:
+        max_swap = min(max_swap, max(0, non_held_live - target_min))
+    remove_codes = set()
+    for _score, w in removable[:max_swap]:
+        code = _normalize_code(str(w.get("code", "")))
+        if not code:
+            continue
+        if target_min > 0 and non_held_live - len(remove_codes) <= target_min:
+            if not watchlist_removal_allowed_below_min(refresh_reason):
+                break
+        remove_codes.add(code)
 
     preserved: list[dict[str, Any]] = []
     for w in pf.get("watchlist") or []:
@@ -1582,11 +1654,16 @@ def _add_candidates(
         profile_block = watchlist_blocked_by_profile(cand, settings=settings)
         if profile_block:
             continue
-        affordable, budget_reason = watchlist_candidate_affordable(
-            pf, enriched, settings, code
-        )
-        if not affordable:
-            continue
+        from agent_reach.daily_run.portfolio_manager import watchlist_per_trade_budget_computable
+
+        if watchlist_require_affordable_lot(settings) and watchlist_per_trade_budget_computable(
+            pf, enriched, settings
+        ):
+            affordable, budget_reason = watchlist_candidate_affordable(
+                pf, enriched, settings, code
+            )
+            if not affordable:
+                continue
         sector = _sector_for_candidate(cand, settings)
         if _watchlist_sector_at_cap(
             pf,
@@ -1716,9 +1793,15 @@ def _rotate_close_weak_watchlist(
     ]
     scored.sort(key=lambda x: x[0])
     to_remove: list[dict[str, Any]] = []
+    live_non_held = len(non_held)
+    rotation_reason = "收盘弱票轮换，潜力分偏低移出观察池"
     for _score, w in scored:
         if len(to_remove) >= max_swap:
             break
+        remaining_after = live_non_held - len(to_remove) - 1
+        if target_min > 0 and remaining_after < target_min:
+            if not watchlist_removal_allowed_below_min(rotation_reason):
+                break
         to_remove.append(w)
 
     if not to_remove:
