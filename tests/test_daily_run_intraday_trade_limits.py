@@ -157,6 +157,10 @@ class TestSessionGate:
 
 class TestBuyPreferSignalCode:
     def test_buy_prefers_snapshot_code(self, portfolio, settings_trade_limits):
+        # This case targets prefer_code routing, not watchlist first-buy sizing.
+        settings_trade_limits.setdefault("playbook_contract", {})[
+            "watchlist_first_buy_enabled"
+        ] = False
         snapshot = {
             "code": "600584",
             "portfolio": portfolio,

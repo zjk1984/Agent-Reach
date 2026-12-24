@@ -1310,6 +1310,54 @@ def _apply_buy(
         commission = round(gross * commission_rate, 2)
         total_cost = gross + commission
 
+    shares = _cap_watchlist_first_buy_shares(
+        pf,
+        code=code,
+        shares=shares,
+        price=price,
+        settings=settings,
+    )
+    if shares <= 0:
+        return ApplyResult(
+            applied=False,
+            portfolio=pf,
+            message="观察池首笔小步建仓预算不足一手",
+        )
+
+    from agent_reach.daily_run.playbook_contract_guard import (
+        playbook_contract_active,
+        playbook_contract_cap_buy_shares,
+        playbook_contract_enabled,
+    )
+
+    playbook_note = ""
+    if playbook_contract_enabled(settings):
+        size = playbook_contract_cap_buy_shares(
+            settings=settings,
+            portfolio=pf,
+            snapshot=None,
+            enriched=enriched,
+            code=code,
+            requested_shares=shares,
+            price=price,
+            cash_limit_bypass=cash_limit_bypass,
+            max_position_pct_override=max_position_pct_override,
+            session_active=playbook_contract_active(settings),
+        )
+        if size.block:
+            return ApplyResult(applied=False, portfolio=pf, message=size.block.reason)
+        if size.downsized and size.cap_reason:
+            playbook_note = f"（Playbook headroom 缩仓 {size.requested_shares}→{size.shares} 股）"
+        shares = size.shares
+        if shares <= 0:
+            return ApplyResult(applied=False, portfolio=pf, message="Playbook headroom 折算后无可买股数")
+
+    gross = shares * price
+    commission = round(gross * commission_rate, 2)
+    total_cost = gross + commission
+    if total_cost > cash:
+        return ApplyResult(applied=False, portfolio=pf, message="现金不足")
+
     pf["cash"] = round(cash - total_cost, 2)
     pf["trade_session_date"] = _today_str()
     _add_bought_shares(
@@ -1338,6 +1386,7 @@ def _apply_buy(
         reasoning=(
             f"买入 {target.get('name', code)} {shares} 股 @ {price:.2f}（MSS 信号建仓"
             + ("；连续买入建议，临时突破现金限制" if cash_limit_bypass else "")
+            + playbook_note
             + "）"
         ),
         fill_timing=str(exec_meta.get("fill_timing") or ""),
@@ -1566,10 +1615,47 @@ def simulate_buy_analysis(
             "max_position_pct": float(position.get("max_position_pct", 35.0)),
         }
 
+    playbook_meta: dict[str, Any] = {}
+    from agent_reach.daily_run.playbook_contract_guard import (
+        playbook_contract_active,
+        playbook_contract_cap_buy_shares,
+        playbook_contract_enabled,
+    )
+
+    if playbook_contract_enabled(settings):
+        size = playbook_contract_cap_buy_shares(
+            settings=settings,
+            portfolio=pf,
+            snapshot=None,
+            enriched=enriched,
+            code=code,
+            requested_shares=shares,
+            price=price,
+            cash_limit_bypass=cash_limit_bypass,
+            max_position_pct_override=max_position_pct_override,
+            session_active=playbook_contract_active(settings),
+        )
+        if size.block:
+            return {
+                "allowed": False,
+                "buy_shares": 0,
+                "block_reason": size.block.reason,
+                "deploy_ratio": float(position.get("deploy_ratio", 1.0)),
+                "max_position_pct": float(position.get("max_position_pct", 35.0)),
+            }
+        if size.downsized:
+            playbook_meta = {
+                "playbook_downsized": True,
+                "playbook_cap_reason": size.cap_reason,
+                "playbook_requested_shares": size.requested_shares,
+            }
+        shares = size.shares
+
     return {
         "allowed": True,
         "buy_shares": shares,
         "block_reason": None,
+        **playbook_meta,
         "code": code,
         "name": str(target.get("name", code)),
         "price": price,

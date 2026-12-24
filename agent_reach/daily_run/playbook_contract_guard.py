@@ -16,20 +16,71 @@ class PlaybookBlock:
     block_kind: str
 
 
+@dataclass(frozen=True)
+class PlaybookBuySizeResult:
+    """Outcome of playbook headroom sizing (may downsize requested shares)."""
+
+    shares: int
+    block: Optional[PlaybookBlock]
+    downsized: bool = False
+    requested_shares: int = 0
+    cap_reason: Optional[str] = None
+
+
+def finance_close_risk_policy(settings: Optional[dict[str, Any]] = None) -> dict[str, float]:
+    fc = dict((settings or {}).get("finance_close") or {})
+    return {
+        "max_position_pct": float(fc.get("max_position_pct", 35)),
+        "min_cash_pct": float(fc.get("min_cash_pct", 5)),
+        "max_gross_exposure_pct": float(fc.get("max_gross_exposure_pct", 100)),
+    }
+
+
+def auto_total_stock_weight_cap_pct(settings: Optional[dict[str, Any]] = None) -> float:
+    """Strictest total stock weight cap from Jack risk framework (no playbook override)."""
+    pol = finance_close_risk_policy(settings)
+    caps = [100.0 - pol["min_cash_pct"], pol["max_gross_exposure_pct"]]
+    return min(caps)
+
+
+def effective_total_stock_weight_cap_pct(settings: Optional[dict[str, Any]] = None) -> float:
+    """Effective cap: explicit playbook cap or auto; explicit must be validated ≤ auto."""
+    raw = dict((settings or {}).get("playbook_contract") or {})
+    auto = auto_total_stock_weight_cap_pct(settings)
+    explicit = raw.get("total_stock_weight_cap_pct")
+    if explicit is None:
+        return auto
+    try:
+        value = float(explicit)
+    except (TypeError, ValueError):
+        return auto
+    return value
+
+
 def playbook_contract_cfg(settings: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     raw = dict((settings or {}).get("playbook_contract") or {})
     symbols = dict(raw.get("symbols") or {})
+    explicit_cap = raw.get("total_stock_weight_cap_pct")
+    cap_explicit_set = explicit_cap is not None
     return {
         "enabled": raw.get("enabled", True) is not False,
         "require_morning_handoff": raw.get("require_morning_handoff", True) is not False,
         "morning_handoff_close_fallback": raw.get("morning_handoff_close_fallback", False) is True,
-        "total_stock_weight_cap_pct": float(raw.get("total_stock_weight_cap_pct") or 37.0),
+        "total_stock_weight_cap_pct": effective_total_stock_weight_cap_pct(settings),
+        "total_stock_weight_cap_pct_explicit": (
+            float(explicit_cap) if cap_explicit_set else None
+        ),
+        "total_stock_weight_cap_auto_pct": auto_total_stock_weight_cap_pct(settings),
         "target_tolerance_pp": float(raw.get("target_tolerance_pp") or 2.0),
-        "watchlist_buy_codes": [
-            _normalize_code(str(c)) for c in (raw.get("watchlist_buy_codes") or ["603986"]) if str(c).strip()
-        ],
         "watchlist_first_buy_enabled": raw.get("watchlist_first_buy_enabled", True) is not False,
         "watchlist_first_buy_pct": float(raw.get("watchlist_first_buy_pct") or 3.0),
+        "deploy_ratio_effective_doc": str(
+            raw.get("deploy_ratio_effective_doc")
+            or (
+                "Jack red line: position.deploy_ratio effective 0.25; "
+                "playbook_contract does not relax deploy sizing."
+            )
+        ),
         "symbols": symbols,
         "hard_stop_prices": {
             _normalize_code(str(k)): float(v)
@@ -146,8 +197,24 @@ def resolve_symbol_contract(
         "max_weight_pct": _optional_float(max_weight),
         "block_add": bool(block_add),
         "hard_stop_price": cfg["hard_stop_prices"].get(norm),
-        "watchlist_buy_allowed": norm in cfg["watchlist_buy_codes"],
     }
+
+
+def resolve_single_name_weight_ceiling_pct(
+    contract: dict[str, Any],
+    *,
+    settings: Optional[dict[str, Any]] = None,
+) -> float:
+    """Playbook tier ceiling capped by finance_close.max_position_pct (Jack 35% hard line)."""
+    cfg = playbook_contract_cfg(settings)
+    finance_max = finance_close_risk_policy(settings)["max_position_pct"]
+    tol = cfg["target_tolerance_pp"]
+    ceiling = contract.get("max_weight_pct")
+    if ceiling is None and contract.get("target_weight_pct") is not None:
+        ceiling = float(contract["target_weight_pct"]) + tol
+    if ceiling is None:
+        return finance_max
+    return min(float(ceiling), finance_max)
 
 
 def _optional_float(value: Any) -> Optional[float]:
@@ -203,6 +270,33 @@ def holding_weight_pct(
     return 0.0
 
 
+def _resolve_watchlist_rows(
+    portfolio: dict[str, Any],
+    snapshot: Optional[dict[str, Any]] = None,
+) -> list[dict[str, Any]]:
+    """Watchlist lives on snapshot root; portfolio sub-dict often omits it."""
+    rows = list(portfolio.get("watchlist") or [])
+    if rows:
+        return rows
+    if snapshot:
+        return list(snapshot.get("watchlist") or [])
+    return []
+
+
+def watchlist_pool_codes(
+    portfolio: dict[str, Any],
+    snapshot: Optional[dict[str, Any]] = None,
+) -> list[str]:
+    codes: list[str] = []
+    for row in _resolve_watchlist_rows(portfolio, snapshot):
+        if not isinstance(row, dict):
+            continue
+        code = _normalize_code(str(row.get("code") or ""))
+        if code:
+            codes.append(code)
+    return codes
+
+
 def _estimate_buy_shares(
     portfolio: dict[str, Any],
     enriched: dict[str, dict[str, Any]],
@@ -226,6 +320,123 @@ def _estimate_buy_shares(
     if shares > 0:
         return shares
     return 0
+
+
+def _buy_deployable_cash(
+    portfolio: dict[str, Any],
+    enriched: dict[str, dict[str, Any]],
+    settings: dict[str, Any],
+    *,
+    cash_limit_bypass: bool,
+) -> float:
+    from agent_reach.daily_run.portfolio_manager import _buy_budget_context
+
+    holdings = list(portfolio.get("holdings") or [])
+    ctx = _buy_budget_context(
+        portfolio,
+        enriched,
+        settings,
+        holdings,
+        cash_limit_bypass=cash_limit_bypass,
+    )
+    if not isinstance(ctx, tuple):
+        return 0.0
+    _total, _cash, deployable, _min_deploy, _min_ratio, _comm = ctx
+    return max(0.0, float(deployable))
+
+
+def playbook_contract_cap_buy_shares(
+    *,
+    settings: dict[str, Any],
+    portfolio: dict[str, Any],
+    snapshot: Optional[dict[str, Any]],
+    enriched: dict[str, dict[str, Any]],
+    code: str,
+    requested_shares: int,
+    price: float,
+    cash_limit_bypass: bool = False,
+    max_position_pct_override: Optional[float] = None,
+    session_active: bool = True,
+) -> PlaybookBuySizeResult:
+    """Shrink buy to playbook / risk headroom; block only when < one min lot."""
+    from agent_reach.daily_run.portfolio_manager import _min_lot, _round_lot
+    from agent_reach.daily_run.harness_policy import friction_commission_rate_default
+
+    norm = _normalize_code(code)
+    requested = max(0, int(requested_shares))
+    if requested <= 0 or price <= 0:
+        return PlaybookBuySizeResult(
+            shares=0,
+            block=None,
+            requested_shares=requested,
+        )
+
+    min_lot = _min_lot(norm)
+    commission_rate = friction_commission_rate_default(settings)
+    requested_gross = requested * price
+
+    deployable = _buy_deployable_cash(
+        portfolio,
+        enriched,
+        settings,
+        cash_limit_bypass=cash_limit_bypass,
+    )
+    cash_cap_gross = deployable / (1.0 + commission_rate) if deployable > 0 else 0.0
+
+    limits_gross = [requested_gross, cash_cap_gross]
+    cap_bits: list[str] = []
+
+    total = _portfolio_total(portfolio)
+    if total > 0 and session_active and playbook_contract_enabled(settings):
+        cfg = playbook_contract_cfg(settings)
+        cap_pct = cfg["total_stock_weight_cap_pct"]
+        current_stock = stock_weight_pct(portfolio)
+        if current_stock < cap_pct - 1e-6:
+            headroom = total * (cap_pct - current_stock) / 100.0
+            limits_gross.append(max(0.0, headroom))
+            if headroom < requested_gross - 1e-6:
+                cap_bits.append(f"总仓 headroom ¥{headroom:,.0f}")
+
+        contract = resolve_symbol_contract(norm, settings=settings)
+        ceiling = resolve_single_name_weight_ceiling_pct(contract, settings=settings)
+        cur_w = holding_weight_pct(portfolio, norm, price_override=price) or 0.0
+        if cur_w < ceiling - 1e-6:
+            name_headroom = total * (ceiling - cur_w) / 100.0
+            limits_gross.append(max(0.0, name_headroom))
+            if name_headroom < requested_gross - 1e-6:
+                cap_bits.append(f"单票 headroom ¥{name_headroom:,.0f}")
+
+        if max_position_pct_override is None:
+            finance_max = finance_close_risk_policy(settings)["max_position_pct"]
+            if cur_w < finance_max - 1e-6:
+                hard_headroom = total * (finance_max - cur_w) / 100.0
+                limits_gross.append(max(0.0, hard_headroom))
+
+    executable_gross = max(0.0, min(limits_gross))
+    capped_shares = _round_lot(norm, int((executable_gross + 1e-6) / price))
+    downsized = capped_shares < requested and capped_shares > 0
+
+    if capped_shares < min_lot:
+        detail = "；".join(cap_bits) if cap_bits else f"可执行约 ¥{executable_gross:,.0f}"
+        reason = (
+            f"Playbook 契约：{norm} 按风险/契约 headroom 折算不足一手"
+            f"（请求 {requested} 股，{detail}）"
+        )
+        return PlaybookBuySizeResult(
+            shares=0,
+            block=PlaybookBlock(reason=reason, block_kind="playbook_headroom_lot"),
+            downsized=False,
+            requested_shares=requested,
+            cap_reason=detail,
+        )
+
+    return PlaybookBuySizeResult(
+        shares=capped_shares,
+        block=None,
+        downsized=downsized,
+        requested_shares=requested,
+        cap_reason="; ".join(cap_bits) if downsized else None,
+    )
 
 
 def _project_weight_after_trade(
@@ -260,36 +471,6 @@ def _project_weight_after_trade(
     return round(new_mv / new_total * 100.0, 2) if new_total > 0 else None
 
 
-def _project_stock_weight_after_buy(
-    portfolio: dict[str, Any],
-    *,
-    code: str,
-    price: float,
-    buy_shares: int,
-    buy_notional: float,
-) -> Optional[float]:
-    current = stock_weight_pct(portfolio)
-    total = _portfolio_total(portfolio)
-    if total <= 0:
-        return None
-    # Stock MV increases by buy_notional; cash decreases; total NAV unchanged in paper sim.
-    current_mv = total * current / 100.0
-    return round((current_mv + buy_notional) / total * 100.0, 2)
-
-
-def _resolve_watchlist_rows(
-    portfolio: dict[str, Any],
-    snapshot: Optional[dict[str, Any]] = None,
-) -> list[dict[str, Any]]:
-    """Watchlist lives on snapshot root; portfolio sub-dict often omits it."""
-    rows = list(portfolio.get("watchlist") or [])
-    if rows:
-        return rows
-    if snapshot:
-        return list(snapshot.get("watchlist") or [])
-    return []
-
-
 def playbook_contract_buy_block(
     *,
     settings: dict[str, Any],
@@ -303,7 +484,6 @@ def playbook_contract_buy_block(
     if not playbook_contract_enabled(settings):
         return None
 
-    cfg = playbook_contract_cfg(settings)
     norm = _normalize_code(code)
     contract = resolve_symbol_contract(norm, settings=settings)
     session_active = playbook_contract_active(settings)
@@ -311,15 +491,18 @@ def playbook_contract_buy_block(
     from agent_reach.daily_run.portfolio_manager import _symbol_is_holding
 
     is_holding = _symbol_is_holding(norm, portfolio)
-    in_watchlist = any(
-        _normalize_code(str(w.get("code") or "")) == norm
-        for w in _resolve_watchlist_rows(portfolio, snapshot)
-    )
+    pool = watchlist_pool_codes(portfolio, snapshot)
+    in_watchlist = norm in pool
 
     if session_active:
-        if not is_holding and not in_watchlist and not contract["watchlist_buy_allowed"]:
+        if not is_holding and not pool:
             return PlaybookBlock(
-                reason=f"Playbook 契约：{norm} 非观察池加仓标的，禁止新建仓",
+                reason="Playbook 契约：观察池为空或不可用，禁止新建仓（fail-closed）",
+                block_kind="playbook_empty_pool",
+            )
+        if not is_holding and not in_watchlist:
+            return PlaybookBlock(
+                reason=f"Playbook 契约：{norm} 非观察池标的，禁止新建仓",
                 block_kind="playbook_no_add",
             )
 
@@ -356,44 +539,20 @@ def playbook_contract_buy_block(
     if buy_shares <= 0:
         return None
 
-    buy_notional = buy_shares * price
-    tol = cfg["target_tolerance_pp"]
-
-    if session_active:
-        post_weight = _project_weight_after_trade(
-            portfolio,
-            code=norm,
-            price=price,
-            delta_shares=buy_shares,
-        )
-        ceiling = contract.get("max_weight_pct")
-        if ceiling is None and contract.get("target_weight_pct") is not None:
-            ceiling = float(contract["target_weight_pct"]) + tol
-        if ceiling is not None and post_weight is not None and post_weight > float(ceiling) + 0.05:
-            return PlaybookBlock(
-                reason=(
-                    f"Playbook 契约：{norm} 加仓后权重预计 {post_weight:.1f}%"
-                    f" > 上限 {float(ceiling):.1f}%"
-                ),
-                block_kind="playbook_weight_ceiling",
-            )
-
-        post_stock = _project_stock_weight_after_buy(
-            portfolio,
-            code=norm,
-            price=price,
-            buy_shares=buy_shares,
-            buy_notional=buy_notional,
-        )
-        cap = cfg["total_stock_weight_cap_pct"]
-        if post_stock is not None and post_stock > cap + 0.05:
-            return PlaybookBlock(
-                reason=(
-                    f"Playbook 契约：加仓后总股票仓位预计 {post_stock:.1f}%"
-                    f" > 上限 {cap:.1f}%"
-                ),
-                block_kind="playbook_total_cap",
-            )
+    size = playbook_contract_cap_buy_shares(
+        settings=settings,
+        portfolio=portfolio,
+        snapshot=snapshot,
+        enriched=enriched,
+        code=norm,
+        requested_shares=buy_shares,
+        price=price,
+        cash_limit_bypass=cash_limit_bypass,
+        max_position_pct_override=max_position_pct_override,
+        session_active=session_active,
+    )
+    if size.block:
+        return size.block
 
     return None
 
