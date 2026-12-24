@@ -1704,6 +1704,18 @@ def watchlist_require_affordable_lot(settings: dict[str, Any]) -> bool:
     return wl.get("require_affordable_lot", True) is not False
 
 
+WATCHLIST_BUDGET_UNCOMPUTABLE_REASON = "可部署现金不足，无法评估观察池预算"
+
+
+def watchlist_per_trade_budget_computable(
+    pf: dict[str, Any],
+    enriched: dict[str, dict[str, Any]],
+    settings: dict[str, Any],
+) -> bool:
+    """False when deployable cash is below min_deploy (buy budget cannot be sized)."""
+    return watchlist_per_trade_budget(pf, enriched, settings) is not None
+
+
 def watchlist_per_trade_budget(
     pf: dict[str, Any],
     enriched: dict[str, dict[str, Any]],
@@ -1765,7 +1777,8 @@ def watchlist_candidate_affordable(
 
     budget = watchlist_per_trade_budget(pf, enriched, settings)
     if budget is None:
-        return False, "可部署现金不足，无法评估观察池预算"
+        # Observation pool ≠ buy execution: uncomputable budget must not evict or block add.
+        return True, WATCHLIST_BUDGET_UNCOMPUTABLE_REASON
 
     lot = watchlist_min_lot_cost(
         code,

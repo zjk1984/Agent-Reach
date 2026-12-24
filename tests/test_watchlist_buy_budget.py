@@ -62,3 +62,18 @@ def test_watchlist_candidate_affordable_respects_deploy_budget(monkeypatch):
 
 def test_watchlist_require_affordable_lot_can_disable():
     assert watchlist_require_affordable_lot({"watchlist": {"require_affordable_lot": False}}) is False
+
+
+def test_watchlist_candidate_affordable_keeps_when_budget_uncomputable(monkeypatch):
+    monkeypatch.setattr(
+        "agent_reach.daily_run.portfolio_manager.watchlist_per_trade_budget",
+        lambda *a, **k: None,
+    )
+    from agent_reach.daily_run.portfolio_manager import WATCHLIST_BUDGET_UNCOMPUTABLE_REASON
+
+    pf = {"holdings": [], "watchlist": [], "cash": 1000, "total": 100_000}
+    enriched = {"600001": {"code": "600001", "name": "A", "price": 10.0}}
+    settings = {"watchlist": {"require_affordable_lot": True}}
+    ok, reason = watchlist_candidate_affordable(pf, enriched, settings, "600001")
+    assert ok is True
+    assert reason == WATCHLIST_BUDGET_UNCOMPUTABLE_REASON
