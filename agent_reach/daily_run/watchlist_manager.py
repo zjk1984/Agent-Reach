@@ -328,6 +328,12 @@ def enrich_snapshot_with_watchlist_candidate_quotes(
                 row[key] = quote[key]
         wl_by_code[code] = row
     snapshot["watchlist"] = list(wl_by_code.values())
+    from agent_reach.daily_run.portfolio_manager import refresh_portfolio_watchlist_affordable_lot_markers
+
+    prelim = build_enriched_symbols(snapshot)
+    refresh_portfolio_watchlist_affordable_lot_markers(
+        portfolio, prelim, settings, snapshot=snapshot
+    )
 
 
 def watchlist_removal_allowed_below_min(reason: str) -> bool:
@@ -880,6 +886,12 @@ def adjust_watchlist(
             )
 
     below_min_note = _watchlist_below_min_gap_message(pf, settings, held_codes)
+
+    from agent_reach.daily_run.portfolio_manager import refresh_portfolio_watchlist_affordable_lot_markers
+
+    refresh_portfolio_watchlist_affordable_lot_markers(
+        pf, enriched, settings, snapshot=snapshot
+    )
 
     if not changes:
         unchanged = _watchlist_unchanged_reasons(
