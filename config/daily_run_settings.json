@@ -1214,7 +1214,8 @@
   },
   "watchlist": {
     "mode": "harness",
-    "require_affordable_lot": true,
+    "require_affordable_lot": false,
+    "buy_affordable_lot_gate_enabled": true,
     "auto_adjust_enabled": true,
     "harness_evolve": true,
     "adjust_phases": ["morning", "close"],

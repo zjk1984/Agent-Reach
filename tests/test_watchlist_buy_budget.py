@@ -61,7 +61,10 @@ def test_watchlist_candidate_affordable_respects_deploy_budget(monkeypatch):
 
 
 def test_watchlist_require_affordable_lot_can_disable():
+    assert watchlist_require_affordable_lot({}) is False
+    assert watchlist_require_affordable_lot({"watchlist": {}}) is False
     assert watchlist_require_affordable_lot({"watchlist": {"require_affordable_lot": False}}) is False
+    assert watchlist_require_affordable_lot({"watchlist": {"require_affordable_lot": True}}) is True
 
 
 def test_watchlist_candidate_affordable_keeps_when_budget_uncomputable(monkeypatch):

@@ -1238,6 +1238,12 @@ def _apply_buy(
     if ledger_block:
         return ApplyResult(applied=False, portfolio=pf, message=ledger_block)
 
+    affordable_block = watchlist_buy_affordable_lot_block_reason(
+        pf, enriched, settings, code
+    )
+    if affordable_block:
+        return ApplyResult(applied=False, portfolio=pf, message=affordable_block)
+
     from agent_reach.daily_run.skill_rejected import trade_blocked_by_rejected
 
     rejected = trade_blocked_by_rejected(
@@ -1785,9 +1791,15 @@ def buy_budget_precheck_reason(
 
 
 def watchlist_require_affordable_lot(settings: dict[str, Any]) -> bool:
-    """When True, watchlist selection skips names whose min lot exceeds per-trade deploy budget."""
+    """When True, watchlist selection may evict/reject names whose min lot exceeds per-trade budget."""
     wl = settings.get("watchlist") or {}
-    return wl.get("require_affordable_lot", True) is not False
+    return wl.get("require_affordable_lot", False) is not False
+
+
+def watchlist_buy_affordable_lot_gate_enabled(settings: dict[str, Any]) -> bool:
+    """When True (default), block paper buys for watchlist names marked unaffordable or unknown."""
+    wl = settings.get("watchlist") or {}
+    return wl.get("buy_affordable_lot_gate_enabled", True) is not False
 
 
 WATCHLIST_BUDGET_UNCOMPUTABLE_REASON = "可部署现金不足，无法评估观察池预算"
@@ -1890,6 +1902,141 @@ def watchlist_candidate_affordable(
     )
 
 
+def compute_watchlist_affordable_lot_marker(
+    pf: dict[str, Any],
+    enriched: dict[str, dict[str, Any]],
+    settings: dict[str, Any],
+    code: str,
+) -> dict[str, Any]:
+    """Persisted watchlist fields: affordable_lot true|false|null, reason, optional min lot notional."""
+    code = _normalize_code(code)
+    budget = watchlist_per_trade_budget(pf, enriched, settings)
+    if budget is None:
+        return {
+            "affordable_lot": None,
+            "affordable_lot_reason": WATCHLIST_BUDGET_UNCOMPUTABLE_REASON,
+        }
+
+    commission_rate = float(budget["commission_rate"])
+    lot = watchlist_min_lot_cost(code, pf, enriched, commission_rate=commission_rate)
+    if lot is None:
+        return {
+            "affordable_lot": None,
+            "affordable_lot_reason": "缺少报价，无法评估一手成本",
+        }
+
+    min_cost, _price, name = lot
+    per_budget = float(budget["per_budget"])
+    fields: dict[str, Any] = {"affordable_lot_min_cost_cny": round(min_cost, 2)}
+    if min_cost <= per_budget + 0.01:
+        fields["affordable_lot"] = True
+        return fields
+
+    deploy_ratio = float(budget["deploy_ratio"])
+    fields["affordable_lot"] = False
+    fields["affordable_lot_reason"] = (
+        f"deploy {deploy_ratio:.0%} 单笔预算 ¥{per_budget:,.0f} 不足一手"
+        f"（{name} 一手约 ¥{min_cost:,.0f}）"
+    )
+    return fields
+
+
+def stamp_watchlist_entry_affordable_lot(
+    entry: dict[str, Any],
+    pf: dict[str, Any],
+    enriched: dict[str, dict[str, Any]],
+    settings: dict[str, Any],
+) -> dict[str, Any]:
+    code = _normalize_code(str(entry.get("code", "")))
+    if not code:
+        return dict(entry)
+    out = dict(entry)
+    marker = compute_watchlist_affordable_lot_marker(pf, enriched, settings, code)
+    out.update(marker)
+    if out.get("affordable_lot") is True:
+        out.pop("affordable_lot_reason", None)
+    return out
+
+
+def refresh_portfolio_watchlist_affordable_lot_markers(
+    pf: dict[str, Any],
+    enriched: dict[str, dict[str, Any]],
+    settings: dict[str, Any],
+    *,
+    snapshot: Optional[dict[str, Any]] = None,
+) -> None:
+    """Recompute affordable_lot* on all portfolio watchlist rows; optionally mirror onto snapshot watchlist."""
+    stamped: list[dict[str, Any]] = []
+    by_code: dict[str, dict[str, Any]] = {}
+    for row in pf.get("watchlist") or []:
+        entry = stamp_watchlist_entry_affordable_lot(row, pf, enriched, settings)
+        stamped.append(entry)
+        code = _normalize_code(str(entry.get("code", "")))
+        if code:
+            by_code[code] = entry
+    pf["watchlist"] = stamped
+    if snapshot is None:
+        return
+    marker_keys = ("affordable_lot", "affordable_lot_reason", "affordable_lot_min_cost_cny")
+    snap_rows: list[dict[str, Any]] = []
+    for row in snapshot.get("watchlist") or []:
+        code = _normalize_code(str(row.get("code", "")))
+        merged = dict(row)
+        stamped_row = by_code.get(code)
+        if stamped_row:
+            for key in marker_keys:
+                if key in stamped_row:
+                    merged[key] = stamped_row[key]
+        snap_rows.append(merged)
+    if not snap_rows and by_code:
+        snap_rows = list(by_code.values())
+    snapshot["watchlist"] = snap_rows
+
+
+def _watchlist_row_for_code(pf: dict[str, Any], code: str) -> Optional[dict[str, Any]]:
+    code = _normalize_code(code)
+    for row in pf.get("watchlist") or []:
+        if _normalize_code(str(row.get("code", ""))) == code:
+            return row
+    return None
+
+
+def watchlist_buy_affordable_lot_block_reason(
+    pf: dict[str, Any],
+    enriched: dict[str, dict[str, Any]],
+    settings: dict[str, Any],
+    code: str,
+) -> Optional[str]:
+    """Block buy execution for watchlist names; does not remove pool entries."""
+    if not watchlist_buy_affordable_lot_gate_enabled(settings):
+        return None
+    row = _watchlist_row_for_code(pf, code)
+    if row is None:
+        return None
+
+    marker = row.get("affordable_lot")
+    reason = str(row.get("affordable_lot_reason") or "").strip()
+    if marker is None and "affordable_lot" not in row:
+        fresh = compute_watchlist_affordable_lot_marker(pf, enriched, settings, code)
+        marker = fresh.get("affordable_lot")
+        reason = str(fresh.get("affordable_lot_reason") or "").strip()
+
+    if marker is True:
+        return None
+    if marker is False:
+        from loguru import logger
+
+        msg = reason or "单笔预算不足一手，不可买"
+        logger.info("观察池买入闸阻断 {}：{}", code, msg)
+        return f"观察池买入闸：{msg}"
+
+    from loguru import logger
+
+    msg = reason or "一手可买性未知"
+    logger.info("观察池买入闸 fail-closed 跳过 {}：{}", code, msg)
+    return f"观察池买入闸（fail-closed）：{msg}"
+
+
 def watchlist_affordability_markdown(
     pf: dict[str, Any],
     enriched: dict[str, dict[str, Any]],
@@ -1909,31 +2056,45 @@ def watchlist_affordability_markdown(
     min_cash_ratio = float(budget["min_cash_ratio"])
     commission_rate = float(budget["commission_rate"])
 
-    unaffordable: list[str] = []
+    flagged: list[str] = []
     for row in watchlist:
         code = _normalize_code(str(row.get("code", "")))
         if not code:
             continue
+        marker = row.get("affordable_lot")
+        if marker is None and "affordable_lot" not in row:
+            marker = compute_watchlist_affordable_lot_marker(pf, enriched, settings, code).get(
+                "affordable_lot"
+            )
+        if marker is True:
+            continue
         lot = watchlist_min_lot_cost(code, pf, enriched, commission_rate=commission_rate)
-        if lot is None:
-            continue
-        min_cost, _price, name = lot
-        if min_cost <= per_budget + 0.01:
-            continue
-        unaffordable.append(
-            f"**{name}** ({code}) 一手约 ¥{min_cost:,.0f} > 单笔预算 ¥{per_budget:,.0f}"
-        )
+        name = str(row.get("name") or code)
+        if marker is False and lot is not None:
+            min_cost, _price, name = lot
+            flagged.append(
+                f"**{name}** ({code}) 不可买 · 一手约 ¥{min_cost:,.0f} > 单笔预算 ¥{per_budget:,.0f}"
+            )
+        elif marker is None:
+            hint = str(row.get("affordable_lot_reason") or "").strip() or "可买性未知"
+            flagged.append(f"**{name}** ({code}) 可买性未知 · {hint}")
+        elif lot is not None:
+            min_cost, _price, name = lot
+            if min_cost > per_budget + 0.01:
+                flagged.append(
+                    f"**{name}** ({code}) 一手约 ¥{min_cost:,.0f} > 单笔预算 ¥{per_budget:,.0f}"
+                )
 
-    if not unaffordable:
+    if not flagged:
         return []
 
     lines = [
         (
-            f"- ⚠️ **预算不可达观察标的**"
+            f"- ⚠️ **观察池一手可买性**"
             f"（min_cash {min_cash_ratio:.0%} · deploy {deploy_ratio:.0%} · 单笔约 ¥{per_budget:,.0f}）："
         )
     ]
-    lines.extend(f"  · {item}" for item in unaffordable[:5])
+    lines.extend(f"  · {item}" for item in flagged[:8])
     return lines
 
 
