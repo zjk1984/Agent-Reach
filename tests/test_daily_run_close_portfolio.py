@@ -710,7 +710,7 @@ class TestClosePortfolioSummary:
         summary = _build_summary(close, morning, settings=settings)
         assert summary.watchlist_affordability_lines
         md = render_close_portfolio_markdown(summary)
-        assert "预算不可达观察标的" in md
+        assert "观察池一手可买性" in md
         assert "603986" in md
 
 
