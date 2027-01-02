@@ -108,3 +108,23 @@ class TestQuoteFallbackChain:
 
         assert res.flags.get("xueqiu_degraded") is True
         assert res.errors["600000"] == "xueqiu: empty_response"
+
+    def test_xueqiu_degraded_when_token_present_but_fetch_fails(self):
+        settings = {
+            "quote_fetch": {"sources": ["xueqiu"], "max_retries": 0},
+        }
+
+        def fake_xueqiu(codes, **_kw):
+            return _SourceFetchOutcome(
+                errors={c: "xueqiu: HTTP Error 400: Bad Request" for c in codes}
+            )
+
+        with patch("agent_reach.daily_run.quote_fetch._fetch_xueqiu", side_effect=fake_xueqiu), patch(
+            "agent_reach.daily_run.quote_fetch._xueqiu_degraded_flag",
+            return_value=False,
+        ):
+            res = fetch_quotes_map(["600000"], settings=settings)
+
+        assert res.flags.get("xueqiu_degraded") is True
+        assert res.flags.get("xueqiu_degraded_reason")
+        assert "600000" in res.errors

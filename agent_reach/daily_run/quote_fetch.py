@@ -639,13 +639,15 @@ def fetch_quotes_map(
         if outcome.quotes:
             result.sources_used.append(source)
         if source == "xueqiu":
-            if _xueqiu_degraded_flag():
-                result.flags["xueqiu_degraded"] = True
+            degraded = _xueqiu_degraded_flag()
             if "xueqiu" in order and not outcome.quotes and outcome.errors:
+                degraded = True
                 result.flags.setdefault(
                     "xueqiu_degraded_reason",
                     "missing or invalid xq_a_token cookie",
                 )
+            if degraded:
+                result.flags["xueqiu_degraded"] = True
 
         for code in list(missing):
             if code in outcome.quotes:

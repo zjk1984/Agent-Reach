@@ -26,6 +26,39 @@ def test_check_cron_detects_missing_fragment():
     assert not r.ok and r.severity == "warn"
 
 
+def test_configured_quote_sources_default_order():
+    settings = {}
+    assert sc._configured_quote_sources(settings) == [
+        "eastmoney",
+        "xueqiu",
+        "sina",
+        "tencent",
+        "akshare",
+    ]
+
+
+def test_check_quote_chain_includes_configured_sources(monkeypatch):
+    settings = {"quote_fetch": {"sources": ["eastmoney", "sina", "tencent"]}}
+
+    class _FakeResult:
+        sources_used = ["sina"]
+        quotes = {"600519": {"price": 1.0}}
+        errors = {}
+
+    with patch(
+        "agent_reach.daily_run.quote_fetch.fetch_quotes_map",
+        return_value=_FakeResult(),
+    ), patch.object(sc, "_probe_quote_source", return_value=(True, "ok")):
+        results = sc.check_quote_chain(settings=settings)
+
+    names = [r.name for r in results]
+    assert names[0] == "quote:chain"
+    assert results[0].ok is True
+    assert "quote:sina" in names
+    assert "quote:tencent" in names
+    assert "quote:akshare" not in names
+
+
 def test_check_trade_session_date_ok():
     settings = {"trade_calendar": {"enabled": False}}
     portfolio = {"trade_session_date": "2026-12-07"}

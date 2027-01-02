@@ -150,18 +150,39 @@ def check_trade_session_date(
     )
 
 
+def _configured_quote_sources(settings: dict[str, Any]) -> list[str]:
+    from agent_reach.daily_run.quote_fetch import DEFAULT_QUOTE_SOURCES
+
+    raw = (settings.get("quote_fetch") or {}).get("sources")
+    if isinstance(raw, list) and raw:
+        return [str(s) for s in raw]
+    return list(DEFAULT_QUOTE_SOURCES)
+
+
+def _settings_for_single_quote_source(settings: dict[str, Any], source: str) -> dict[str, Any]:
+    merged = dict(settings)
+    qf = dict(merged.get("quote_fetch") or {})
+    qf["sources"] = [source]
+    qf["max_retries"] = min(int(qf.get("max_retries", 2)), 1)
+    merged["quote_fetch"] = qf
+    return merged
+
+
 def _probe_quote_source(
     source: str,
     *,
     settings: dict[str, Any],
 ) -> tuple[bool, str]:
-    """Lightweight connectivity probe for eastmoney / akshare / xueqiu chains."""
+    """Lightweight connectivity probe aligned with quote_fetch source order."""
     code = "600519"
-    if source == "eastmoney":
+    if source in ("eastmoney", "sina", "tencent"):
         from agent_reach.daily_run.quote_fetch import fetch_quotes_map
 
+        probe_settings = (
+            settings if source == "eastmoney" else _settings_for_single_quote_source(settings, source)
+        )
         try:
-            result = fetch_quotes_map([code], settings=settings)
+            result = fetch_quotes_map([code], settings=probe_settings)
             if code in (result.quotes or {}):
                 src = ",".join(result.sources_used) or "unknown"
                 return True, f"quote ok (sources={src})"
@@ -199,8 +220,39 @@ def _probe_quote_source(
 
 
 def check_quote_chain(*, settings: dict[str, Any]) -> list[SelfCheckResult]:
+    from agent_reach.daily_run.quote_fetch import fetch_quotes_map
+
     out: list[SelfCheckResult] = []
-    for src in ("eastmoney", "akshare", "xueqiu"):
+    sources = _configured_quote_sources(settings)
+    code = "600519"
+    try:
+        chain = fetch_quotes_map([code], settings=settings)
+        chain_ok = code in (chain.quotes or {})
+        used = ",".join(chain.sources_used) or "none"
+        if chain_ok:
+            detail = f"configured chain ok (sources_used={used})"
+        else:
+            err = (chain.errors or {}).get(code) or "no quote"
+            detail = f"chain miss ({err}) sources_tried={used}"[:160]
+        out.append(
+            SelfCheckResult(
+                "quote:chain",
+                chain_ok,
+                detail,
+                severity="info" if chain_ok else "warn",
+            )
+        )
+    except Exception as exc:
+        out.append(
+            SelfCheckResult(
+                "quote:chain",
+                False,
+                str(exc)[:160],
+                severity="warn",
+            )
+        )
+
+    for src in sources:
         ok, detail = _probe_quote_source(src, settings=settings)
         out.append(
             SelfCheckResult(

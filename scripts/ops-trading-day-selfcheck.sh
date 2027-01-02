@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Trading-day 08:15 CST read-only selfcheck (before open deadline 08:20).
 #
-# Checks: key cron fragments, trade_session_date, quote chain (eastmoney/akshare/xueqiu),
+# Checks: key cron fragments, trade_session_date, quote chain (quote_fetch.sources order),
 # job_health consecutive failures. Writes JSON status under ~/.agent-reach/daily_run/ops/.
 # Does not repair anything.
 #

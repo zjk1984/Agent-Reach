@@ -213,7 +213,7 @@ def _weekly_realized_reconcile(
     if cfg.get("weekly_realized_enabled") is False:
         return None
 
-    ws, we = trading_week_range(as_of, settings=settings)
+    ws, we = trading_week_range(as_of)
     trades = list(week_trades or [])
     if not trades:
         trades = _load_trade_ledger_range(ws, we)

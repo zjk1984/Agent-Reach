@@ -10,11 +10,55 @@ from pathlib import Path
 import pytest
 
 from agent_reach.daily_run.ledger_reconcile import (
+    _weekly_realized_reconcile,
     gather_cost_marks,
     render_ledger_reconcile_markdown,
     replay_holdings_from_ledger,
     run_ledger_reconcile,
 )
+
+
+def test_weekly_realized_reconcile_trading_week_range_signature(monkeypatch):
+    """Regression: default weekly realized path must not pass invalid kwargs to trading_week_range."""
+
+    def _fake_range(ws, we):
+        return []
+
+    monkeypatch.setattr(
+        "agent_reach.daily_run.weekly_report._load_trade_ledger_range",
+        _fake_range,
+    )
+    assert _weekly_realized_reconcile(date(2026, 10, 23), settings={}) is None
+
+
+def test_run_ledger_reconcile_default_weekly_realized_path(tmp_path, monkeypatch):
+    """Covers run_ledger_reconcile with weekly_realized left enabled (existing test disabled it)."""
+    ledger = tmp_path / "trade_ledger.jsonl"
+    portfolio = tmp_path / "portfolio.json"
+    ledger.write_text("", encoding="utf-8")
+    portfolio.write_text(
+        json.dumps(
+            {
+                "cash": 10000.0,
+                "total": 10000.0,
+                "holdings": [],
+                "trade_session_date": "2026-10-23",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "agent_reach.daily_run.ledger_reconcile._load_seed_portfolio",
+        lambda _s: ([], "test_seed", 10000.0),
+    )
+    result = run_ledger_reconcile(
+        as_of=date(2026, 10, 23),
+        ledger_path=ledger,
+        portfolio_path=portfolio,
+        settings={},
+    )
+    assert result.to_dict()["book_vs_market"] is not None
 
 
 def test_replay_holdings_buy_sell_fifo():
